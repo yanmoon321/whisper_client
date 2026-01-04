@@ -1,0 +1,116 @@
+{
+  "@@locale": "zh_CN",
+  "@@description": "中文（简体）- 主语言文件",
+  
+  "common": {
+    "app_title": "NAS 应用",
+    "confirm": "确定",
+    "cancel": "取消",
+    "save": "保存",
+    "delete": "删除",
+    "edit": "编辑",
+    "loading": "加载中...",
+    "retry": "重试",
+    "error": "错误",
+    "success": "成功",
+    "warning": "警告",
+    "search": "搜索",
+    "select_all": "全选",
+    "deselect_all": "取消全选",
+    "back": "返回",
+    "next": "下一步",
+    "done": "完成",
+    "close": "关闭"
+  },
+  
+  "auth": {
+    "login": "登录",
+    "logout": "退出登录",
+    "register": "注册",
+    "username": "用户名",
+    "password": "密码",
+    "confirm_password": "确认密码",
+    "forgot_password": "忘记密码",
+    "login_success": "登录成功",
+    "logout_confirm": "确定要退出登录吗？"
+  },
+  
+  "connection": {
+    "connected_lan": "局域网已连接",
+    "connected_relay": "中继已连接",
+    "connecting": "连接中...",
+    "disconnected": "未连接",
+    "network_error": "网络连接失败",
+    "reconnecting": "正在重连..."
+  },
+  
+  "files": {
+    "file_management": "文件管理",
+    "create_folder": "新建文件夹",
+    "upload": "上传",
+    "download": "下载",
+    "delete_confirm": "确定要删除选中的文件吗？",
+    "folder_name": "文件夹名称",
+    "no_files": "暂无文件",
+    "file_count": "{count} 个文件",
+    "selected_count": "已选择 {count} 项",
+    "upload_success": "上传成功",
+    "upload_failed": "上传失败",
+    "download_success": "下载成功",
+    "download_failed": "下载失败"
+  },
+  
+  "community": {
+    "community": "社区",
+    "publish_post": "发布帖子",
+    "create_group": "创建群聊",
+    "post_title": "标题",
+    "post_content": "内容",
+    "visibility": "可见性",
+    "public": "公开",
+    "private": "私密",
+    "friends_only": "好友可见",
+    "select_friends": "选择好友",
+    "add_topic": "添加话题",
+    "set_cover": "设置封面",
+    "publish": "发布",
+    "save_draft": "存草稿",
+    "comments": "评论",
+    "likes": "点赞",
+    "no_posts": "暂无帖子"
+  },
+  
+  "user_center": {
+    "user_center": "用户中心",
+    "settings": "设置",
+    "theme": "主题",
+    "light_mode": "浅色模式",
+    "dark_mode": "深色模式",
+    "follow_system": "跟随系统",
+    "storage": "存储",
+    "all_functions": "全部功能",
+    "quick_actions": "快捷操作"
+  },
+  
+  "user_management": {
+    "user_management": "用户管理",
+    "create_user": "新增用户",
+    "user_groups": "用户组",
+    "administrator": "管理员",
+    "normal_user": "普通用户",
+    "account_status": "账号状态",
+    "status_normal": "正常",
+    "status_disabled": "已停用",
+    "status_expired": "已到期",
+    "storage_quota": "存储配额"
+  },
+  
+  "media_picker": {
+    "select_photo": "选择图片",
+    "select_video": "选择视频",
+    "all_photos": "全部图片",
+    "all_videos": "全部视频",
+    "no_media": "暂无媒体文件",
+    "permission_denied": "需要相册访问权限"
+  }
+}

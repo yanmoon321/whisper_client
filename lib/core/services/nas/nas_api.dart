@@ -1,0 +1,891 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'nas_bridge.dart';
+
+/// 文件传输错误阶段
+enum TransferErrorPhase {
+  request, // 发起请求阶段（fileSendNas 接口调用失败）
+  progress, // 进度接收阶段（进度流监听出错）
+  transfer, // 传输执行阶段（NAS 返回 failed/cancelled 状态）
+}
+
+/// Api（Dio 生态的统一业务入口）
+///
+/// 作用：
+/// - 对外提供统一的 `get/post` 方法，简化业务层调用
+/// - 通过 `Options.extra['host']` 将目标 NAS 的 `ip:port` 传入适配器
+/// - 继续保留特定接口（如 `getDiskDev`）的便捷方法
+///
+/// 设计要点：
+/// - 不直接处理传输细节（libp2p/JS/WebView），统一交由 HttpClientAdapter 实现
+/// - 保持与 axios 的默认行为一致：GET 不强制设置 `Content-Type`，默认带 `Accept`
+/// - 可在全局拦截器中集中完成鉴权（Authorization/Cookie）与错误重试策略
+class Api {
+  final Dio dio;
+  final String Function()? hostProvider; // 获取默认 Host 的回调
+
+  Api(this.dio, {this.hostProvider});
+
+  String? _sanitizeHost(String? url) {
+    if (url == null) return null;
+    var host = url;
+    // 移除 scheme
+    if (host.startsWith('http://')) {
+      host = host.substring(7);
+    } else if (host.startsWith('https://')) {
+      host = host.substring(8);
+    }
+    // 移除尾部斜杠
+    if (host.endsWith('/')) {
+      host = host.substring(0, host.length - 1);
+    }
+    return host;
+  }
+
+  /// 通用 GET 请求
+  Future<Response<T>> get<T>(
+    String path, {
+    String? host,
+    Map<String, dynamic>? queryParameters,
+    Map<String, String>? headers,
+    ResponseType? responseType,
+  }) {
+    final rawHost = host ?? hostProvider?.call();
+    final targetHost = _sanitizeHost(rawHost);
+
+    final opts = Options(
+      responseType: responseType,
+      headers: {
+        ...?headers,
+        if (targetHost != null) 'Host': targetHost,
+        // Default protocol if not specified
+        if (headers == null || !headers.containsKey('stream-protocol'))
+          'stream-protocol': '/wxb_http',
+      },
+    );
+    return dio.get<T>(path, queryParameters: queryParameters, options: opts);
+  }
+
+  Future<Response> post(
+    String path, {
+    String? host,
+    Object? data,
+    Map<String, String>? headers,
+  }) {
+    final rawHost = host ?? hostProvider?.call();
+    final targetHost = _sanitizeHost(rawHost);
+
+    final opts = Options(
+      headers: {
+        ...?headers,
+        if (targetHost != null) 'Host': targetHost,
+        // Default protocol if not specified
+        if (headers == null || !headers.containsKey('stream-protocol'))
+          'stream-protocol': '/wxb_http',
+      },
+    );
+    return dio.post(path, data: data, options: opts);
+  }
+
+  /// 获取 NAS 磁盘设备列表（便捷方法）
+  ///
+  /// POST `/getDiskDev` with form |unformat>`
+  /// 返回示例：
+  /// {
+  ///   "success": true,
+  ///   "message": "成功获取SD设备信息",
+  ///   "data": [ { "size": "1M", "name": "sda1", ... } ],
+  /// all	返回全部磁盘设备
+  /// unformat	返回未格式化的设备
+  Future<Response> getDiskDev({String devtype = 'all', String? host}) {
+    return post('/getDiskDev', host: host, data: {'devType': devtype});
+  }
+
+  /// 获取存储卷列表（新接口）
+  ///
+  /// POST `/getStorageInfo`
+  Future<Response> getStorageInfo({String? host}) {
+    return post('/getStorageInfo', host: host);
+  }
+
+  /// 登录接口
+  ///
+  /// POST /login
+  Future<Response> login({
+    required String username,
+    required String password,
+    required String userpeerid,
+    String? host,
+  }) {
+    debugPrint("userpeerid = $userpeerid");
+    return post(
+      '/login/userlogin',
+      host: host,
+      data: {
+        'username': username,
+        'password': password,
+        'userpeerid': userpeerid,
+      },
+    );
+  }
+
+  //检查是否有超级管理员用户
+  ///
+  /// POST `/login/checkSuper`
+  Future<Response> checkSuper({String? host}) {
+    return post('/login/checkSuper', host: host);
+  }
+
+  /// 管理员注册接口
+  ///
+  /// POST /login/adminRegister
+  Future<Response> adminRegister({
+    required String username,
+    required String password,
+    required String userpeerid,
+    String? host,
+  }) {
+    return post(
+      '/login/adminRegister',
+      host: host,
+      data: {
+        'username': username,
+        'password': password,
+        'userpeerid': userpeerid,
+      },
+    );
+  }
+
+  /// 创建普通用户接口
+  ///用户登录时,如果用户表中peerid为空或者和传的不一样, 就更新为新的
+  /// POST /login/normalUserCreate
+  Future<Response> normalUserCreate({
+    required String username,
+    required String password,
+    required String token,
+    String? host,
+  }) {
+    return post(
+      '/login/normalUserCreate',
+      host: host,
+      data: {'username': username, 'password': password},
+      headers: {'Authorization': 'Bearer $token'},
+    );
+  }
+
+  /// 创建文件夹（新接口）
+  ///
+  /// POST `/dirCreate`
+  /// 参数：
+  /// dirCreate 的强类型参数
+  /// - dirname: 文件夹名称
+  /// - storagename: 存储空间名称
+  /// - uuid: 存储空间唯一标识
+  /// - parentid: 当前路径 ID（整数）
+  /// - username: 用户名
+  Future<Response> dirCreate({
+    required ({
+      String dirname,
+      String storagename,
+      String uuid,
+      int parentid,
+      String username,
+    })
+    data,
+    String? host,
+  }) {
+    return post(
+      '/dirCreate',
+      host: host,
+      data: {
+        'dirname': data.dirname,
+        'storagename': data.storagename,
+        'uuid': data.uuid,
+        'parentid': data.parentid,
+        'username': data.username,
+      },
+    );
+  }
+
+  /// 将文件或文件夹删除
+  ///
+  /// POST `/delNodes`
+  /// 参数：
+  /// - nodeids: 整数数组，文件或文件夹的节点 ID 列表
+  Future<Response> delNodes({required List<int> nodeids, String? host}) {
+    debugPrint('Api.delNode called with nodeids: $nodeids, host: $host');
+    return post('/delNodes', host: host, data: {'nodeids': nodeids});
+  }
+
+  /// 将文件或文件夹移至回收站（支持单选和多选）
+  ///
+  /// POST `/setNodesToBin`
+  /// 参数：
+  /// - node_ids: 整数数组，需要移至回收站的节点ID列表
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  /// - deleted: integer 删除的数量
+  Future<Response> setNodesToBin({required List<int> nodeIds, String? host}) {
+    return post(
+      '/setNodesToBin',
+      host: host,
+      data: {'node_ids': nodeIds},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 从回收站恢复文件或文件夹（单个）
+  ///
+  /// POST `/restoreNodeFromBin`
+  /// 参数：
+  /// - node_id: integer 要恢复的节点ID
+  /// 注意：用于恢复单个节点，node_id 应上原来的节点id。恢复时，系统只恢复该节点本身
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  /// - recovered: integer 恢复的数量
+  Future<Response> restoreNodeFromBin({required int nodeId, String? host}) {
+    debugPrint('Api.restoreNodeFromBin 传入的node_id: $nodeId, host: $host');
+    return post(
+      '/restoreNodeFromBin',
+      host: host,
+      data: {'node_id': nodeId},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 从回收站批量恢复多个文件或文件夹
+  ///
+  /// 由于后端接口只支持单个恢复，此方法通过并发请求实现批量恢复
+  /// 参数：
+  /// - nodeIds: 整数数组，要恢复的节点ID列表
+  /// 返回：
+  /// - 包含所有恢复结果的列表
+  Future<List<Response>> restoreNodesFromBin({
+    required List<int> nodeIds,
+    String? host,
+  }) async {
+    debugPrint(
+      'Api.restoreNodesFromBin called with nodeIds: $nodeIds, host: $host',
+    );
+    final futures = nodeIds.map(
+      (nodeId) => restoreNodeFromBin(nodeId: nodeId, host: host),
+    );
+    return Future.wait(futures);
+  }
+
+  Future<Response> getDirs({required String username, String? host}) {
+    return post('/getDirs', host: host, data: {'username': username});
+  }
+
+  /// 获取回收站文件列表
+  ///
+  /// POST `/listRecycleBin`
+  /// 参数：
+  /// - username: 需要查询的用户名
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  /// - nodes: array 已删除文件的列表，按 updated_at 字段降序排列
+  Future<Response> listRecycleBin({required String username, String? host}) {
+    return post(
+      '/listRecycleBin',
+      host: host,
+      data: {'username': username},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 上传预检查
+  /// POST /upload/precheck
+  Future<Response> uploadPrecheck({
+    required String filename,
+    required String savepath,
+    required String uuid,
+    required int filesize,
+    required String username,
+    String filetype = "application/octet-stream",
+    String? host,
+  }) {
+    return post(
+      '/upload/precheck',
+      host: host,
+      data: {
+        "filename": filename,
+        "savepath": savepath,
+        "filetype": filetype,
+        "uuid": uuid,
+        "filesize": filesize,
+        "username": username,
+      },
+    );
+  }
+
+  /// 初始化上传会话
+  /// POST /upload/init
+  Future<Response> uploadInit({
+    required String filename,
+    required String savepath,
+    required int filesize,
+    required int totalChunks,
+    required int chunkSize,
+    required String fileHash,
+    required String uuid,
+    required String username,
+    required int parentid,
+    required String storageName,
+    String filetype = "application/octet-stream",
+    String? host,
+  }) {
+    return post(
+      '/upload/init',
+      host: host,
+      data: {
+        "filename": filename,
+        "savepath": savepath,
+        "filetype": filetype,
+        "filesize": filesize,
+        "totalchunks": totalChunks,
+        "chunksize": chunkSize,
+        "filehash": fileHash,
+        "uuid": uuid,
+        "username": username,
+        "parentid": parentid,
+        "storagename": storageName,
+      },
+    );
+  }
+
+  /// 上传分片
+  /// POST /upload/chunk
+  /// chunkBytes: 原始二进制数据(Uint8List),不是base64字符串
+  Future<Response> uploadChunk({
+    required String fileId,
+    required int chunkIndex,
+    required int totalChunks,
+    required List<int> chunkBytes, // 改为接收原始字节数组
+    String? host,
+  }) async {
+    // 使用MultipartFile发送二进制数据
+    final formData = FormData.fromMap({
+      'fileid': fileId, // NAS后端要求全小写
+      'chunkindex': chunkIndex,
+      'totalchunks': totalChunks,
+      'chunk': MultipartFile.fromBytes(
+        chunkBytes,
+        filename: 'chunk', // 文件名(可选)
+      ),
+    });
+
+    return post('/upload/chunk', host: host, data: formData);
+  }
+
+  /// 完成上传
+  /// POST /upload/complete
+  Future<Response> uploadComplete({required String fileId, String? host}) {
+    return post('/upload/complete', host: host, data: {'fileId': fileId});
+  }
+
+  /// 获取好友列表
+  ///
+  /// POST `/friends/getLists`
+  /// 参数：
+  /// - userId: 用户的ID
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  /// - friends: array 好友列表
+  ///   - peer_id: string 用户的PeerID
+  ///   - nickname: string 用户的昵称
+  Future<Response> getFriendsList({required int userId, String? host}) {
+    return post(
+      '/friends/getLists',
+      host: host,
+      data: {'user_id': userId},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 添加好友
+  ///
+  /// POST `/friends/addFriend`
+  /// 参数：
+  /// - userId: 用户的ID
+  /// - peerId: 添加用户的PeerID
+  /// - nickname: 添加用户的昵称
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  Future<Response> addFriend({
+    required int userId,
+    required String peerId,
+    required String nickname,
+    String? host,
+  }) {
+    return post(
+      '/friends/addFriend',
+      host: host,
+      data: {'user_id': userId, 'peer_id': peerId, 'nickname': nickname},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 删除好友
+  ///
+  /// POST `/friends/removeFriends`
+  /// 参数：
+  /// - userId: 用户的ID
+  /// - peerId: 要删除好友的PeerID
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  Future<Response> removeFriend({
+    required int userId,
+    required String peerId,
+    String? host,
+  }) {
+    return post(
+      '/friends/removeFriends',
+      host: host,
+      data: {'user_id': userId, 'peer_id': peerId},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 聊天界面选择自己的nas文件 发送文件到好友的NAS
+  ///
+  /// POST `/sharefile/fileSendNas`
+  /// 参数：
+  /// - senduser: 发送方用户名
+  /// - sendpeerid: 发送方App的对等节点ID
+  /// - receiveuser: 接收方用户名
+  /// - receiveuserpeerid: 接收方用户的对等节点ID
+  /// - receivenaspeerid: 接收方用户的NAS设备PeerID
+  /// - filepath: 要发送的文件路径（NAS上的路径）
+  /// 返回：
+  /// - success: bool 是否请求成功
+  /// - message: string 提示消息
+  /// - sessionid: string 任务会话ID（成功时有值）
+  Future<Response> fileSendNas({
+    required String senduser,
+    required String sendpeerid,
+    required String receiveuser,
+    required String receiveuserpeerid,
+    required String receivenaspeerid,
+    required String filepath,
+    String? host,
+  }) {
+    return post(
+      '/sharefile/fileSendNas',
+      host: host,
+      data: {
+        'senduser': senduser,
+        'sendpeerid': sendpeerid,
+        'receiveuser': receiveuser,
+        'receiveuserpeerid': receiveuserpeerid,
+        'receivenaspeerid': receivenaspeerid,
+        'filepath': filepath,
+      },
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  /// 发送文件到好友 NAS（带进度回调的封装接口）
+  ///
+  /// 封装了 fileSendNas 请求 + 进度监听，调用方只需传回调即可
+  ///
+  /// 使用示例:
+  /// ```dart
+  /// await api.sendFileToFriendNas(
+  ///   senduser: 'myuser',
+  ///   sendpeerid: NasBridge.appPeerId!,
+  ///   receiveuser: 'friend',
+  ///   receiveuserpeerid: 'QmFriendApp...',
+  ///   receivenaspeerid: 'QmFriendNas...',
+  ///   filepath: '/storage/photo.jpg',
+  ///   onProgress: (msg) {
+  ///     // msg 包含: sessionId, userPeerId, progress, speed, status
+  ///     print('进度: ${msg.progress.toInt()}%, 速度: ${msg.speed}KB/s');
+  ///   },
+  ///   onSuccess: () => print('发送成功'),
+  ///   onError: (phase, error) {
+  ///     // phase 告诉你是哪个阶段出错
+  ///     switch (phase) {
+  ///       case TransferErrorPhase.request:
+  ///         print('请求失败: $error');  // sessionId 获取失败
+  ///       case TransferErrorPhase.progress:
+  ///         print('进度监听错误: $error');
+  ///       case TransferErrorPhase.transfer:
+  ///         print('传输失败: $error');  // NAS 返回 failed/cancelled
+  ///     }
+  ///   },
+  /// );
+  /// ```
+  Future<String?> sendFileToFriendNas({
+    required String senduser,
+    required String sendpeerid,
+    required String receiveuser,
+    required String receiveuserpeerid,
+    required String receivenaspeerid,
+    required String filepath,
+    void Function(TransferProgressMsg msg)? onProgress,
+    void Function()? onSuccess,
+    void Function(TransferErrorPhase phase, String error)? onError,
+    String? host,
+  }) async {
+    StreamSubscription<TransferProgressMsg>? subscription;
+
+    try {
+      // 1. 调用 fileSendNas 接口获取 sessionId
+      debugPrint('[Api] 发起文件传输请求: $filepath');
+      final response = await fileSendNas(
+        senduser: senduser,
+        sendpeerid: sendpeerid,
+        receiveuser: receiveuser,
+        receiveuserpeerid: receiveuserpeerid,
+        receivenaspeerid: receivenaspeerid,
+        filepath: filepath,
+        host: host,
+      );
+
+      // 解析响应
+      Map<String, dynamic> data;
+      if (response.data is Map) {
+        data = response.data as Map<String, dynamic>;
+      } else {
+        data = {};
+      }
+
+      final success = data['success'] == true;
+      final sessionId = data['sessionid'] as String?;
+      final message = data['message'] as String? ?? '未知错误';
+
+      if (!success || sessionId == null || sessionId.isEmpty) {
+        debugPrint('[Api] 文件传输请求失败: $message');
+        onError?.call(TransferErrorPhase.request, message);
+        return null;
+      }
+
+      debugPrint('[Api] 文件传输已启动, sessionId: $sessionId');
+
+      // 2. 订阅进度流，按 sessionId 过滤
+      final completer = Completer<void>();
+
+      subscription = NasBridge.transferProgressStream
+          .where((msg) => msg.sessionId == sessionId)
+          .listen(
+            (msg) {
+              debugPrint(
+                '[Api] 传输进度: ${msg.progress.toInt()}%, 状态: ${msg.statusRaw}',
+              );
+
+              // 回调完整的进度消息对象（包含 sessionId, userPeerId, progress, speed, status）
+              onProgress?.call(msg);
+
+              // 检查是否完成
+              if (msg.isCompleted) {
+                debugPrint('[Api] 传输完成!');
+                onSuccess?.call();
+                completer.complete();
+              } else if (msg.isFailed) {
+                debugPrint('[Api] 传输失败: ${msg.statusRaw}');
+                onError?.call(
+                  TransferErrorPhase.transfer,
+                  '传输失败: ${msg.statusRaw}',
+                );
+                completer.complete();
+              }
+            },
+            onError: (error) {
+              debugPrint('[Api] 进度流错误: $error');
+              onError?.call(TransferErrorPhase.progress, '进度监听错误: $error');
+              completer.complete();
+            },
+          );
+
+      // 3. 等待传输完成（无超时限制）
+      await completer.future;
+
+      return sessionId;
+    } catch (e) {
+      debugPrint('[Api] sendFileToFriendNas 异常: $e');
+      onError?.call(TransferErrorPhase.request, '请求异常: $e');
+      return null;
+    } finally {
+      // 清理订阅
+      await subscription?.cancel();
+    }
+  }
+
+  /// 辅助方法：尝试从 Response 中解析 JSON
+  T? jsonOrNull<T>(Response response) {
+    try {
+      if (response.data is T) return response.data as T;
+      if (response.data is String) {
+        return jsonDecode(response.data as String) as T;
+      }
+    } catch (e) {
+      // ignore
+    }
+    return null;
+  }
+
+  // ==================== 社区模块接口 ====================
+
+  /// 获取帖子列表
+  ///
+  /// POST `/posts/getPosts?count={count}&from={from}`
+  /// 参数：
+  /// - count: 每页数量
+  /// - from: 页码，从1开始
+  /// - post_username: 必选，查询特定用户的帖子
+  Future<Response> getPosts({
+    int count = 10,
+    int from = 1,
+    String? postUsername,
+    String? host,
+  }) {
+    return post(
+      '/posts/getPosts?count=$count&from=$from',
+      host: host,
+      data: postUsername != null ? {'post_username': postUsername} : null,
+    );
+  }
+
+  /// 获取帖子附件
+  ///
+  /// POST `/posts/getPostAttachment`
+  /// 参数：
+  /// - post_id: 帖子ID
+  Future<Response> getPostAttachments({required String postId, String? host}) {
+    return post(
+      '/posts/getPostAttachment',
+      host: host,
+      data: {'post_id': postId},
+    );
+  }
+
+  /// 获取标签列表
+  ///
+  /// POST `/posts/listTag`
+  Future<Response> listTags({String? host}) {
+    return post('/posts/listTag', host: host);
+  }
+
+  /// 创建标签
+  ///
+  /// POST `/posts/createTag`
+  /// 参数：
+  /// - tag_name: 标签名称
+  Future<Response> createTag({required String tagName, String? host}) {
+    return post('/posts/createTag', host: host, data: {'tag_name': tagName});
+  }
+
+  /// 创建附件信息
+  ///
+  /// POST `/posts/createAttachment`
+  /// 参数：
+  /// - storage_uuid: 存储空间 UUID（必须）
+  /// - username: 用户名称（必须）
+  /// - attachments: 附件信息列表 [{path, file_name, file_type}]
+  /// - temp_post_id: 可选，第二次及以后调用时传入，且这个值不会变
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - ids: integer[] 附件的 ID
+  /// - temp_post_id: string 生成的临时 post_id
+  Future<Response> createAttachment({
+    required String storageUuid,
+    required String username,
+    required List<Map<String, dynamic>> attachments,
+    String? tempPostId,
+    String? host,
+  }) {
+    final requestData = <String, dynamic>{
+      'storage_uuid': storageUuid,
+      'username': username,
+      'attachments': attachments,
+    };
+    if (tempPostId != null) {
+      requestData['temp_post_id'] = tempPostId;
+    }
+    return post('/posts/createAttachment', host: host, data: requestData);
+  }
+
+  /// 发表帖子
+  ///
+  /// POST `/posts/createPost`
+  /// 参数：
+  /// - privilege: 可见性 "public" 或 "private"（必须）
+  /// - username: 用户名称（必须）
+  /// - title: 标题（必须）
+  /// - storageUuid: 存储空间 UUID（必须）
+  /// - content: 内容（可选）
+  /// - is_publish: true=发布, false=草稿（可选，默认 true）
+  /// - cover_image: 封面图片路径（可选）
+  /// - cover_width: 封面图宽度（可选，用于瀑布流布局）
+  /// - cover_height: 封面图高度（可选，用于瀑布流布局）
+  /// - attachment_cost: 下载附件所需点数（可选）
+  /// - post_position: 发布位置（可选）
+  /// - tag_ids: 标签ID列表（可选）
+  /// - attachment_ids: 附件ID列表（可选，来自 createAttachment 返回的 ids）
+  /// - temp_post_id: 临时帖子ID（可选，来自 createAttachment 返回的 temp_post_id）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - insert_id: string 新建帖子的 UUID
+  Future<Response> createPost({
+    required String privilege,
+    required String username,
+    required String title,
+    required String storageUuid,
+    String? content,
+    bool isPublish = true,
+    String? coverImage,
+    int? coverWidth,
+    int? coverHeight,
+    int? attachmentCost,
+    String? postPosition,
+    List<int>? tagIds,
+    List<int>? attachmentIds,
+    String? tempPostId,
+    String? host,
+  }) {
+    final requestData = <String, dynamic>{
+      'privilege': privilege,
+      'username': username,
+      'title': title,
+      'storage_uuid': storageUuid,
+      'is_publish': isPublish,
+    };
+    if (content != null) requestData['content'] = content;
+    if (coverImage != null) requestData['cover_image'] = coverImage;
+    if (coverWidth != null) requestData['cover_width'] = coverWidth;
+    if (coverHeight != null) requestData['cover_height'] = coverHeight;
+    if (attachmentCost != null) requestData['attachment_cost'] = attachmentCost;
+    if (postPosition != null) requestData['post_position'] = postPosition;
+    if (tagIds != null && tagIds.isNotEmpty) requestData['tag_ids'] = tagIds;
+    if (attachmentIds != null && attachmentIds.isNotEmpty) {
+      requestData['attachment_ids'] = attachmentIds;
+    }
+    if (tempPostId != null) requestData['temp_post_id'] = tempPostId;
+
+    return post('/posts/createPost', host: host, data: requestData);
+  }
+
+  //============帖子评论相关接口============
+
+  /// 获取帖子评论列表
+  ///
+  /// POST `/comments/getPostComments?count={count}&from={from}`
+  /// 参数：
+  /// - post_id: 帖子ID
+  /// - count: 每页数量
+  /// - from: 页码，从1开始
+  Future<Response> getPostComments({
+    required String postId,
+    int count = 10,
+    int from = 1,
+    String? host,
+  }) {
+    return post(
+      '/comments/getPostComments?count=$count&from=$from',
+      host: host,
+      data: {'post_id': postId},
+    );
+  }
+
+  /// 发表评论
+  ///
+  /// POST `/comments/createPostComment`
+  /// 参数：
+  /// - post_id: 帖子ID
+  /// - username: 评论用户名
+  /// - content: 评论内容
+  Future<Response> createComment({
+    required String postId,
+    required String username,
+    required String content,
+    String? host,
+  }) {
+    return post(
+      '/comments/createPostComment',
+      host: host,
+      data: {'post_id': postId, 'username': username, 'content': content},
+    );
+  }
+
+  /// 修改评论
+  ///
+  /// POST `/comments/editPostComment`
+  /// 参数：
+  /// - comment_id: 评论ID
+  /// - content: 新内容
+  Future<Response> editComment({
+    required String commentId,
+    required String content,
+    String? host,
+  }) {
+    return post(
+      '/comments/editPostComment',
+      host: host,
+      data: {'comment_id': commentId, 'content': content},
+    );
+  }
+
+  // ==================== 文件下载接口 ====================
+
+  /// 下载普通文件/图片（通过 Dio，支持 Relay 模式）
+  ///
+  /// GET `/download/normalFile`
+  /// 通过 Dio 下载文件，会走 libp2p 代理，支持 Relay 模式
+  ///
+  /// 参数：
+  /// - storageUuid: 存储空间 UUID
+  /// - postUsername: 用户名
+  /// - path: 相对路径（如 `777/photo.jpg` 或 `/777/photo.jpg`）
+  /// - thumbnail: 是否返回缩略图，默认 true（false 返回原图）
+  ///
+  /// 最终 filepath 格式: /storageUuid/postUsername/path
+  ///
+  /// 返回：图片的字节数据 (List<int>)，失败返回 null
+  Future<List<int>?> downloadNormalFile({
+    required String storageUuid,
+    required String postUsername,
+    required String path,
+    bool thumbnail = true,
+    String? host,
+  }) async {
+    try {
+      // 拼接完整路径: /storageUuid/postUsername/path
+      final normalizedPath = path.startsWith('/') ? path.substring(1) : path;
+      final filepath = '/$storageUuid/$postUsername/$normalizedPath';
+
+      debugPrint('[Api] downloadNormalFile: $filepath');
+
+      final response = await get<List<int>>(
+        '/download/normalFile',
+        host: host,
+        queryParameters: {
+          'filepath': filepath,
+          'inline': false,
+          'thumbnail': thumbnail,
+        },
+        responseType: ResponseType.bytes,
+      );
+
+      if (response.statusCode == 200 && response.data != null) {
+        return response.data;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[Api] downloadNormalFile 失败: $e');
+      return null;
+    }
+  }
+}

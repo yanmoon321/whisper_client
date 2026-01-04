@@ -1,0 +1,248 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/auth_provider.dart';
+import '../../features/auth/pages/welcome_page.dart';
+import '../../features/auth/pages/ip_login_page.dart';
+import '../../features/auth/pages/device_find.dart';
+import '../../features/home/pages/main_tab_page.dart';
+import '../../features/usercenter/pages/user_center_page.dart';
+import '../../features/usercenter/pages/all_functions_page.dart';
+import '../../features/usercenter/pages/nas_settings_page.dart';
+import '../../features/files/pages/recycle_bin_page.dart';
+import '../../features/files/pages/create_storage/create_storage_wizard_page.dart';
+import '../../features/media_picker/pages/photo_picker_page.dart';
+import '../../features/media_picker/pages/video_picker_page.dart';
+import '../../features/local_file_picker/pages/local_file_picker_page.dart';
+import '../../features/files/pages/transmission_page.dart';
+import '../../features/user_management/pages/user_management_page.dart';
+import '../../features/user_management/pages/create_user_page.dart';
+import '../../features/user_management/pages/create_group_page.dart';
+import '../../features/user_management/pages/user_detail_page.dart';
+import '../../features/usercenter/pages/storage_management_page.dart';
+import '../../features/community/pages/user_profile_page.dart';
+import '../../features/community/pages/post_detail_page.dart';
+import '../../features/community/pages/post_editor_page.dart';
+import '../../features/community/models/post.dart';
+
+/// 全局 Navigator Key（用于 Toast 等全局 Overlay）
+final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+
+/// 创建 iOS 风格页面（使用 CupertinoPage 的转场效果）
+/// 支持：新页面从右滑入 + 旧页面向左滑出 + 边缘滑动返回手势
+Page<T> _buildCupertinoPage<T>({required LocalKey key, required Widget child}) {
+  return CupertinoPage<T>(key: key, child: child);
+}
+
+// 路由 Provider
+final routerProvider = Provider<GoRouter>((ref) {
+  final authState = ref.watch(authProvider);
+
+  return GoRouter(
+    navigatorKey: rootNavigatorKey,
+    initialLocation: '/welcome',
+    debugLogDiagnostics: true,
+    redirect: (context, state) {
+      // 0. 如果未初始化完成，强制留在 Welcome 页 (或 Splash 页)
+      if (!authState.isInitialized) {
+        return '/welcome';
+      }
+
+      final isLoggedIn = authState.status == AuthStatus.authenticated;
+      final isLoggingIn = state.uri.toString() == '/login';
+      final isWelcome = state.uri.toString() == '/welcome';
+      final isDeviceFind = state.uri.toString() == '/device_find';
+
+      // 1. 如果未登录，且不在登录页或欢迎页 -> 重定向到登录页
+      // 允许未登录访问 /device_find
+      if (!isLoggedIn && !isLoggingIn && !isDeviceFind) {
+        return '/login';
+      }
+
+      // 2. 如果已登录，且在登录页或欢迎页 -> 重定向到主页
+      if (isLoggedIn && (isLoggingIn || isWelcome)) {
+        return '/main';
+      }
+
+      return null;
+    },
+    routes: [
+      // 认证相关页面（无转场动画）
+      GoRoute(
+        path: '/welcome',
+        builder: (context, state) => const WelcomePage(),
+      ),
+      GoRoute(path: '/login', builder: (context, state) => const IPLoginPage()),
+      GoRoute(
+        path: '/device_find',
+        builder: (context, state) => const DeviceFindPage(),
+      ),
+      GoRoute(path: '/main', builder: (context, state) => const MainTabPage()),
+      GoRoute(
+        path: '/user_center',
+        builder: (context, state) => const UserCenterPage(),
+      ),
+
+      // 文件管理相关
+      GoRoute(
+        path: '/recycle_bin',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const RecycleBinPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/transmission',
+        pageBuilder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          final initialTabIndex = extra['initialTabIndex'] as int? ?? 1;
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: TransmissionPage(initialTabIndex: initialTabIndex),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/create_storage_wizard',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const CreateStorageWizardPage(),
+        ),
+      ),
+
+      // 用户中心相关
+      GoRoute(
+        path: '/all_functions',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const AllFunctionsPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/nas_settings',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const NasSettingsPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/storage_management',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const StorageManagementPage(),
+        ),
+      ),
+
+      // 媒体选择器
+      GoRoute(
+        path: '/photo_picker',
+        pageBuilder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: PhotoPickerPage(
+              uploadPath: extra['uploadPath'] as String? ?? '',
+              parentId: extra['parentId'] as int? ?? 0,
+              storageUuid: extra['storageUuid'] as String? ?? '',
+              storageName: extra['storageName'] as String? ?? '',
+            ),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/video_picker',
+        pageBuilder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: VideoPickerPage(
+              uploadPath: extra['uploadPath'] as String? ?? '',
+              parentId: extra['parentId'] as int? ?? 0,
+              storageUuid: extra['storageUuid'] as String? ?? '',
+              storageName: extra['storageName'] as String? ?? '',
+            ),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/local_file_picker',
+        pageBuilder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: LocalFilePickerPage(
+              uploadPath: extra['uploadPath'] as String? ?? '',
+              parentId: extra['parentId'] as int? ?? 0,
+              storageUuid: extra['storageUuid'] as String? ?? '',
+              storageName: extra['storageName'] as String? ?? '',
+            ),
+          );
+        },
+      ),
+
+      // 用户管理
+      GoRoute(
+        path: '/user_management',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const UserManagementPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/user_management/create',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const CreateUserPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/user_management/create_group',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const CreateGroupPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/user_management/detail/:userId',
+        pageBuilder: (context, state) {
+          final userId =
+              int.tryParse(state.pathParameters['userId'] ?? '') ?? 0;
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: UserDetailPage(userId: userId),
+          );
+        },
+      ),
+
+      // 社区相关
+      GoRoute(
+        path: '/user_profile/:username',
+        pageBuilder: (context, state) {
+          final username = state.pathParameters['username'] ?? '';
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: UserProfilePage(username: username),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/post_detail',
+        pageBuilder: (context, state) {
+          final post = state.extra as Post;
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: PostDetailPage(post: post),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/post_editor',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const PostEditorPage(),
+        ),
+      ),
+    ],
+  );
+});

@@ -1,0 +1,100 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import '../../theme/app_colors.dart';
+
+/// AppBar 图标配置项
+class AppBarActionItem {
+  /// SVG 资源路径（与 icon 二选一）
+  final String? svgAsset;
+
+  /// IconData 图标（与 svgAsset 二选一）
+  final IconData? icon;
+
+  /// 点击回调
+  final VoidCallback onTap;
+
+  const AppBarActionItem({this.svgAsset, this.icon, required this.onTap})
+    : assert(svgAsset != null || icon != null, '必须提供 svgAsset 或 icon');
+}
+
+/// 统一的 AppBar 图标组组件
+/// 支持传入单个或多个图标配置
+class AppBarActions extends StatelessWidget {
+  /// 图标配置列表
+  final List<AppBarActionItem> items;
+
+  /// 图标大小，默认 56.r
+  final double? iconSize;
+
+  /// 右边距，默认 16.w
+  final double? rightPadding;
+
+  const AppBarActions({
+    super.key,
+    required this.items,
+    this.iconSize,
+    this.rightPadding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(right: rightPadding ?? 16.w),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: items
+            .map(
+              (item) => _AppBarIconButton(
+                svgAsset: item.svgAsset,
+                icon: item.icon,
+                onTap: item.onTap,
+                size: iconSize,
+              ),
+            )
+            .toList(),
+      ),
+    );
+  }
+}
+
+/// 单个图标按钮（内部使用）
+class _AppBarIconButton extends StatelessWidget {
+  final String? svgAsset;
+  final IconData? icon;
+  final VoidCallback onTap;
+  final double? size;
+
+  const _AppBarIconButton({
+    this.svgAsset,
+    this.icon,
+    required this.onTap,
+    this.size,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = AppColors.of(context);
+    final iconSize = size ?? 56.r;
+    final iconColor = appColors?.iconColor ?? Colors.black;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.all(12.r),
+          child: svgAsset != null
+              ? SvgPicture.asset(
+                  svgAsset!,
+                  width: iconSize,
+                  height: iconSize,
+                  colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+                )
+              : Icon(icon, size: iconSize, color: iconColor),
+        ),
+      ),
+    );
+  }
+}

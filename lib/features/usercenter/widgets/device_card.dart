@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
+import '../../../core/providers/connection_provider.dart';
+import '../../../core/theme/app_colors.dart';
+
+/// 设备信息卡片组件
+///
+/// 显示 NAS 设备连接状态，包括：
+/// - 设备名称和在线状态指示器
+/// - 连接类型（局域网/中继/连接中/未连接）
+/// - IP 地址（局域网模式下可点击）
+/// - 设备图标
+///
+/// Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6
+class DeviceCard extends ConsumerWidget {
+  /// 设备名称
+  final String deviceName;
+
+  /// IP 地址点击回调（仅在局域网连接时可用）
+  final VoidCallback? onIpTap;
+
+  const DeviceCard({super.key, required this.deviceName, this.onIpTap});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appColors = AppColors.of(context);
+
+    // 监听连接状态
+    final connectionState = ref.watch(connectionProvider);
+    final status = connectionState.status;
+
+    // 根据连接状态获取显示信息
+    final displayInfo = getConnectionDisplayInfo(status, appColors);
+
+    return Container(
+      padding: EdgeInsets.all(32.w),
+      decoration: BoxDecoration(
+        color: appColors?.elevatedCardBackground ?? Colors.white,
+        borderRadius: BorderRadius.circular(24.r),
+        boxShadow: [
+          BoxShadow(
+            color: (appColors?.iconColor ?? Colors.black).withValues(
+              alpha: 0.05,
+            ),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 设备名称和在线状态指示器
+                Row(
+                  children: [
+                    Text(
+                      deviceName,
+                      style: TextStyle(
+                        fontSize: 40.sp,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            appColors?.defaultTextColor ??
+                            const Color(0xFF1F2329),
+                      ),
+                    ),
+                    SizedBox(width: 12.w),
+                    Container(
+                      width: 16.w,
+                      height: 16.w,
+                      decoration: BoxDecoration(
+                        color: displayInfo.isOnline
+                            ? const Color(0xFF4CD964)
+                            : const Color(0xFFFF3B30),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 16.h),
+                // 连接状态信息行
+                Row(
+                  children: [
+                    Text(
+                      displayInfo.connectionText,
+                      style: TextStyle(
+                        fontSize: 26.sp,
+                        color:
+                            appColors?.primaryBlue ?? const Color(0xFF317EF9),
+                      ),
+                    ),
+                    // 局域网连接时可点击显示IP
+                    GestureDetector(
+                      onTap: status == ConnectionStatus.connectedLan
+                          ? onIpTap
+                          : null,
+                      child: Text(
+                        ' | ********',
+                        style: TextStyle(
+                          fontSize: 26.sp,
+                          color:
+                              appColors?.explainTextColor ??
+                              const Color(0xFF6C737E),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 16.w),
+                    // 连接中时图标旋转动画
+                    status == ConnectionStatus.connecting
+                        ? _RotatingIcon(
+                            icon: displayInfo.iconData,
+                            size: 32.w,
+                            color:
+                                appColors?.primaryBlue ??
+                                const Color(0xFF317EF9),
+                          )
+                        : Icon(
+                            displayInfo.iconData,
+                            size: 32.w,
+                            color:
+                                appColors?.primaryBlue ??
+                                const Color(0xFF317EF9),
+                          ),
+                    SizedBox(width: 12.w),
+                    // 状态标签
+                    Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16.w,
+                        vertical: 6.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: displayInfo.statusColor.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8.r),
+                      ),
+                      child: Text(
+                        displayInfo.statusText,
+                        style: TextStyle(
+                          fontSize: 22.sp,
+                          color: displayInfo.statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          // 设备图标
+          Container(
+            width: 100.w,
+            height: 100.w,
+            decoration: BoxDecoration(
+              color: appColors?.deviceIconBackground ?? const Color(0xFF2F343B),
+              borderRadius: BorderRadius.circular(16.r),
+            ),
+            child: Center(
+              child: Icon(
+                Icons.dns,
+                size: 48.w,
+                color: appColors?.cardBackground ?? Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 根据连接状态获取显示信息
+  ///
+  /// Requirements: 2.2, 2.3, 2.4, 2.5
+  static ConnectionDisplayInfo getConnectionDisplayInfo(
+    ConnectionStatus status,
+    AppColors? appColors,
+  ) {
+    switch (status) {
+      case ConnectionStatus.connectedLan:
+        return ConnectionDisplayInfo(
+          connectionText: '局域网连接',
+          statusText: '正常',
+          statusColor: appColors?.primaryBlue ?? const Color(0xFF317EF9),
+          iconData: Icons.wifi,
+          isOnline: true,
+        );
+      case ConnectionStatus.connectedRelay:
+        return ConnectionDisplayInfo(
+          connectionText: '中继连接',
+          statusText: '正常',
+          statusColor: const Color(0xFFFF9500),
+          iconData: Icons.cloud_outlined,
+          isOnline: true,
+        );
+      case ConnectionStatus.connecting:
+        return ConnectionDisplayInfo(
+          connectionText: '连接中...',
+          statusText: '连接中',
+          statusColor: const Color(0xFFFF9500),
+          iconData: Icons.sync,
+          isOnline: false,
+        );
+      case ConnectionStatus.disconnected:
+        return ConnectionDisplayInfo(
+          connectionText: '未连接',
+          statusText: '离线',
+          statusColor: const Color(0xFFFF3B30),
+          iconData: Icons.wifi_off,
+          isOnline: false,
+        );
+    }
+  }
+}
+
+/// 连接状态显示信息
+class ConnectionDisplayInfo {
+  /// 连接类型文本
+  final String connectionText;
+
+  /// 状态文本
+  final String statusText;
+
+  /// 状态颜色
+  final Color statusColor;
+
+  /// 图标
+  final IconData iconData;
+
+  /// 是否在线
+  final bool isOnline;
+
+  const ConnectionDisplayInfo({
+    required this.connectionText,
+    required this.statusText,
+    required this.statusColor,
+    required this.iconData,
+    required this.isOnline,
+  });
+}
+
+/// 旋转图标组件 - 用于连接中状态
+///
+/// Requirements: 2.4
+class _RotatingIcon extends StatefulWidget {
+  final IconData icon;
+  final double size;
+  final Color color;
+
+  const _RotatingIcon({
+    required this.icon,
+    required this.size,
+    required this.color,
+  });
+
+  @override
+  State<_RotatingIcon> createState() => _RotatingIconState();
+}
+
+class _RotatingIconState extends State<_RotatingIcon>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(seconds: 1),
+      vsync: this,
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Transform.rotate(
+          angle: _controller.value * 2 * 3.14159,
+          child: Icon(widget.icon, size: widget.size, color: widget.color),
+        );
+      },
+    );
+  }
+}

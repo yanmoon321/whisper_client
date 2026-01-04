@@ -1,0 +1,449 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../../core/services/nas/nas_api.dart';
+import '../../../core/providers/connection_provider.dart';
+import 'package:pool/pool.dart'; // 滑动窗口并发
+
+// 配置常量 - LAN 模式
+const int kChunkSizeLan = 20 * 1024 * 1024; // 20MB 分片 (局域网)
+const int kMaxConcurrencyLan = 3; // 并发数 (局域网)
+
+// 配置常量 - Relay 模式 (中继连接限制更严格)
+const int kChunkSizeRelay = 4 * 1024 * 1024; // 2MB 分片 (中继)
+const int kMaxConcurrencyRelay = 2; // 串行上传 (中继)
+
+// 回调定义
+typedef ProgressCallback = void Function(double progress, String speed);
+typedef ConnectionStatusGetter = ConnectionStatus Function();
+typedef CheckConnectionCallback = Future<void> Function();
+
+/// 文件上传器
+///
+/// 负责将本地文件分片上传到 NAS 服务器
+/// 支持局域网和中继两种模式，自动调整分片大小和并发数
+class FileUploader {
+  final String filePath; //app选择上传文件在手机里的路径 用来自检手机里的文件是否还存在
+  final String targetPath; //要保存的nas路径位置
+  final String storageUuid; //存储空间的uuid
+  final String storageName; //存储空间名字
+  final String username; //用户名
+  final int parentId; //当前文件夹的id
+  final ProgressCallback? onProgress;
+  final Api api; // API 客户端
+  final ConnectionStatusGetter getConnectionStatus; // 获取连接状态的回调
+  final CheckConnectionCallback checkConnection; // 检查连接的回调
+
+  FileUploader({
+    required this.filePath,
+    required this.targetPath,
+    required this.storageUuid,
+    required this.storageName,
+    required this.username,
+    required this.parentId,
+    required this.api,
+    required this.getConnectionStatus,
+    required this.checkConnection,
+    this.onProgress,
+  });
+
+  bool _isCancelled = false;
+
+  void cancel() {
+    _isCancelled = true;
+  }
+
+  // 主入口：开始上传
+  Future<void> start() async {
+    await _runUploadFlow(fullUpload: true);
+  }
+
+  // 仅执行预检查和初始化（调试用）
+  Future<void> startPrecheckAndInitOnly() async {
+    await _runUploadFlow(fullUpload: false);
+  }
+
+  Future<void> _runUploadFlow({required bool fullUpload}) async {
+    final file = File(filePath);
+    if (!await file.exists()) throw Exception('文件不存在');
+
+    final fileSize = await file.length();
+    final fileName = file.uri.pathSegments.last;
+
+    // 根据连接类型选择分片大小
+    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
+    final chunkSize = isRelay ? kChunkSizeRelay : kChunkSizeLan;
+    final maxConcurrency = isRelay ? kMaxConcurrencyRelay : kMaxConcurrencyLan;
+
+    debugPrint(
+      '上传模式: ${isRelay ? "中继" : "局域网"}, 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
+    );
+
+    final totalChunks = (fileSize / chunkSize).ceil();
+
+    debugPrint('Step 0: 预检查...');
+    await _precheck(fileName, fileSize);
+    if (_isCancelled) return;
+
+    debugPrint(
+      'Step 1: 计算文件哈希 (Size: ${(fileSize / 1024 / 1024).toStringAsFixed(2)} MB)...',
+    );
+
+    // 1. 计算文件哈希 (SHA256)
+    final fileHash = await compute(_calculateSha256, filePath);
+    if (_isCancelled) return;
+
+    debugPrint('Step 2: 初始化会话...');
+    // 2. 初始化上传
+    final fileId = await _initUploadSession(
+      fileName,
+      fileSize,
+      totalChunks,
+      fileHash,
+      chunkSize,
+    );
+    debugPrint('>>> 初始化成功, FileID: $fileId');
+
+    if (!fullUpload) {
+      debugPrint('>>> 仅测试预检查与初始化，流程结束。');
+      return;
+    }
+
+    if (_isCancelled) return;
+
+    debugPrint('Step 3: 开始分片上传 (FileID: $fileId, 并发: $maxConcurrency)...');
+    // 3. 分片上传
+    debugPrint(
+      '分片上传参数: FileID: $fileId, TotalChunks: $totalChunks, FileSize: $fileSize, ChunkSize: $chunkSize',
+    );
+
+    // 记录取消前的状态，用于判断是否需要完成上传
+    final wasCancelledBeforeUpload = _isCancelled;
+
+    await _uploadChunksConcurrent(
+      file,
+      fileId,
+      totalChunks,
+      fileSize,
+      chunkSize,
+      maxConcurrency,
+    );
+
+    // 关键修复：即使用户在上传过程中点击了取消，
+    // 如果所有分片都已经上传完成，仍然需要调用 complete 来合并文件
+    // 否则服务端会有未合并的分片残留
+    if (wasCancelledBeforeUpload) {
+      // 如果在开始上传前就已经取消，直接返回
+      debugPrint('>>> 上传在开始前被取消，跳过完成步骤');
+      return;
+    }
+
+    // 检查是否所有分片都上传成功（通过进度判断）
+    // 如果用户在上传过程中取消，但分片已经全部上传完成，仍然需要合并
+    debugPrint('Step 4: 完成上传...');
+    // 4. 完成合并
+    try {
+      await _completeUpload(fileId);
+      debugPrint('上传成功!');
+    } catch (e) {
+      debugPrint('>>> 完成上传失败: $e');
+      // 如果是因为取消导致的失败，不抛出异常
+      if (_isCancelled) {
+        debugPrint('>>> 用户已取消，忽略完成上传错误');
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // 步骤 0: 预检查
+  // ----------------------------------------------------------------
+  Future<void> _precheck(String fileName, int fileSize) async {
+    const fileType = "application/octet-stream";
+    debugPrint(
+      '>>> 预检查参数: filename=$fileName, savepath=$targetPath, uuid=$storageUuid, filesize=$fileSize, username=$username, filetype=$fileType',
+    );
+    final resp = await api.uploadPrecheck(
+      filename: fileName,
+      savepath: targetPath,
+      uuid: storageUuid,
+      filesize: fileSize,
+      username: username,
+    );
+
+    Map<String, dynamic> data;
+    if (resp.data is Map) {
+      data = resp.data as Map<String, dynamic>;
+    } else {
+      data = jsonDecode(resp.data.toString());
+    }
+
+    debugPrint('>>> 预检查完整响应: $data');
+
+    // 0 代表检查通过, 1 代表检查不通过
+    if (data['sizechk'] == 1) {
+      throw Exception('空间不足');
+    }
+    if (data['namechk'] == 1) {
+      throw Exception('文件名已存在');
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // 步骤 1: 计算 SHA256 (Isolate 入口函数)
+  // ----------------------------------------------------------------
+  static Future<String> _calculateSha256(String path) async {
+    final file = File(path);
+    final stream = file.openRead();
+    final digest = await sha256.bind(stream).first;
+    return digest.toString();
+  }
+
+  // ----------------------------------------------------------------
+  // 步骤 2: 初始化会话
+  // ----------------------------------------------------------------
+  Future<String> _initUploadSession(
+    String fileName,
+    int fileSize,
+    int totalChunks,
+    String fileHash,
+    int chunkSize,
+  ) async {
+    const fileType = "application/octet-stream";
+    debugPrint(
+      '>>> 初始化会话参数: filename=$fileName, savepath=$targetPath, filesize=$fileSize, totalChunks=$totalChunks, chunkSize=$chunkSize, fileHash=$fileHash, uuid=$storageUuid, filetype=$fileType, username=$username, parentid=$parentId, storagename=$storageName',
+    );
+    final resp = await api.uploadInit(
+      filename: fileName,
+      savepath: targetPath,
+      filesize: fileSize,
+      totalChunks: totalChunks,
+      chunkSize: chunkSize,
+      fileHash: fileHash,
+      uuid: storageUuid,
+      filetype: fileType,
+      username: username,
+      parentid: parentId,
+      storageName: storageName,
+    );
+
+    // 假设 NasApi 会自动处理 JSON 解析，resp.data 可能是 Map 或 String
+    Map<String, dynamic> data;
+    if (resp.data is Map) {
+      data = resp.data as Map<String, dynamic>;
+    } else {
+      data = jsonDecode(resp.data.toString());
+    }
+
+    debugPrint('>>> 初始化会话完整响应: $data');
+
+    if (data['status'] == 'success') {
+      return data['fileId'];
+    } else {
+      throw Exception('初始化失败: ${data['message']}');
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // 步骤 3: 滑动窗口并发上传 (使用Pool)
+  // ----------------------------------------------------------------
+  Future<void> _uploadChunksConcurrent(
+    File file,
+    String fileId,
+    int totalChunks,
+    int fileSize,
+    int chunkSize,
+    int maxConcurrency,
+  ) async {
+    int completedChunks = 0;
+    int failedChunks = 0;
+    final startTime = DateTime.now();
+
+    // 创建Pool: 根据连接类型调整并发数
+    final pool = Pool(maxConcurrency);
+    final futures = <Future>[];
+
+    // 提交所有分片任务到Pool (滑动窗口自动调度)
+    for (var index = 0; index < totalChunks; index++) {
+      // 注意：这里不再检查 _isCancelled，让已提交的任务继续执行
+      // 这样可以确保分片上传完成后能正确调用 complete
+
+      // pool.withResource: 池满时等待,空位出现立即补上下一个
+      final future = pool.withResource(() async {
+        // 在实际上传前检查取消状态
+        if (_isCancelled && completedChunks == 0) {
+          // 如果还没有开始上传任何分片就取消了，跳过
+          debugPrint('>>> [Chunk $index] 上传被取消，跳过');
+          return;
+        }
+
+        try {
+          await _uploadSingleChunk(
+            file,
+            fileId,
+            index,
+            totalChunks,
+            fileSize,
+            chunkSize,
+          );
+
+          completedChunks++;
+          if (onProgress != null) {
+            final progress = completedChunks / totalChunks;
+            final elapsed = DateTime.now().difference(startTime).inSeconds;
+            final safeElapsed = elapsed == 0 ? 1 : elapsed;
+            final speedVal =
+                (completedChunks * chunkSize / 1024 / 1024 / safeElapsed);
+            final speed = '${speedVal.toStringAsFixed(2)} MB/s';
+            onProgress!(progress, speed);
+          }
+        } catch (e) {
+          failedChunks++;
+          debugPrint('>>> [Chunk $index] 上传失败，已失败分片数: $failedChunks');
+          rethrow;
+        }
+      });
+
+      futures.add(future);
+    }
+
+    // 等待所有分片完成
+    try {
+      await Future.wait(futures);
+    } catch (e) {
+      debugPrint('>>> 分片上传过程中出现错误: $e');
+      // 如果有分片失败，抛出异常
+      if (failedChunks > 0) {
+        throw Exception('上传失败: $failedChunks 个分片上传失败');
+      }
+      rethrow;
+    } finally {
+      await pool.close();
+    }
+
+    debugPrint(
+      '>>> 分片上传完成: 成功 $completedChunks/$totalChunks, 失败 $failedChunks',
+    );
+  }
+
+  Future<void> _uploadSingleChunk(
+    File file,
+    String fileId,
+    int index,
+    int totalChunks,
+    int totalFileSize,
+    int chunkSize,
+  ) async {
+    int retryCount = 0;
+    // 中继模式下增加重试次数
+    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
+    final maxRetries = isRelay ? 5 : 3; // 中继模式5次，局域网3次
+
+    // 打开文件句柄
+    final raf = await file.open(mode: FileMode.read);
+
+    try {
+      while (true) {
+        try {
+          final offset = index * chunkSize;
+          final size = min(chunkSize, totalFileSize - offset);
+
+          await raf.setPosition(offset);
+          final bytes = await raf.read(size);
+          // 不再base64编码,直接传递原始字节
+
+          debugPrint(
+            '>>> [Chunk $index] 开始上传 (尝试: ${retryCount + 1}/$maxRetries)... Size: ${bytes.length}',
+          );
+
+          debugPrint(
+            '>>> [Chunk请求的内容为 $index] fileId: $fileId chunkIndex: $index totalChunks: $totalChunks chunkBytes: ${bytes.length}',
+          );
+          // 发送请求 - 传递原始字节
+          final response = await api.uploadChunk(
+            fileId: fileId,
+            chunkIndex: index,
+            totalChunks: totalChunks,
+            chunkBytes: bytes, // 直接传递原始字节
+          );
+          debugPrint('>>> [Chunk $index] 上传响应: $response');
+
+          // 解析响应
+          Map<String, dynamic> result;
+          if (response.data is Map) {
+            result = response.data as Map<String, dynamic>;
+          } else {
+            try {
+              result = jsonDecode(response.data.toString());
+            } catch (e) {
+              throw Exception('服务端返回非 JSON 错误: ${response.data}');
+            }
+          }
+
+          // NAS返回的字段名: Status, Message, ChunkIndex, TotalChunks, Progress, FileID
+          final status = result['status'];
+          final message = result['message'];
+
+          // 成功判断 - 根据实际NAS返回的状态
+          if (status == 'uploading' ||
+              status == 'success' ||
+              status == 'completed') {
+            debugPrint('>>> [Chunk $index] 上传成功!');
+            return; // 成功退出函数
+          } else {
+            throw Exception('业务状态异常: $status - $message');
+          }
+        } catch (e) {
+          // 检查是否超过最大重试次数
+          retryCount++;
+          if (retryCount >= maxRetries) {
+            debugPrint('>>> [Chunk $index] 重试次数耗尽，放弃。Error: $e');
+            rethrow; // 抛出异常，终止整个上传任务
+          }
+
+          debugPrint('>>> [Chunk $index] 上传失败: $e');
+          debugPrint('>>> [Chunk $index] 检测到网络可能中断，正在等待 5 秒让连接恢复...');
+
+          await Future.delayed(const Duration(seconds: 5));
+
+          // 可选：主动检查一下连接是否就绪
+          try {
+            await checkConnection();
+          } catch (e) {
+            debugPrint('>>> [Chunk $index] 检查连接失败: $e');
+          }
+
+          debugPrint('>>> [Chunk $index] 发起第 ${retryCount + 1} 次重试...');
+          // continue 继续下一次循环
+        }
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // 步骤 4: 完成上传
+  // ----------------------------------------------------------------
+  Future<void> _completeUpload(String fileId) async {
+    final resp = await api.uploadComplete(fileId: fileId);
+
+    Map<String, dynamic> data;
+    if (resp.data is Map) {
+      data = resp.data as Map<String, dynamic>;
+    } else {
+      data = jsonDecode(resp.data.toString());
+    }
+
+    final status = data['Status'] ?? data['status'];
+    final message = data['Message'] ?? data['message'];
+
+    if (status != 'completed') {
+      throw Exception('合并状态异常: $status - $message');
+    }
+  }
+}

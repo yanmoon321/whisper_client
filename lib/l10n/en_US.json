@@ -1,0 +1,116 @@
+{
+  "@@locale": "en_US",
+  "@@description": "English (US) - Translation file",
+  
+  "common": {
+    "app_title": "NEEDS_TRANSLATION: NAS 应用",
+    "confirm": "NEEDS_TRANSLATION: 确定",
+    "cancel": "NEEDS_TRANSLATION: 取消",
+    "save": "NEEDS_TRANSLATION: 保存",
+    "delete": "NEEDS_TRANSLATION: 删除",
+    "edit": "NEEDS_TRANSLATION: 编辑",
+    "loading": "NEEDS_TRANSLATION: 加载中...",
+    "retry": "NEEDS_TRANSLATION: 重试",
+    "error": "NEEDS_TRANSLATION: 错误",
+    "success": "NEEDS_TRANSLATION: 成功",
+    "warning": "NEEDS_TRANSLATION: 警告",
+    "search": "NEEDS_TRANSLATION: 搜索",
+    "select_all": "NEEDS_TRANSLATION: 全选",
+    "deselect_all": "NEEDS_TRANSLATION: 取消全选",
+    "back": "NEEDS_TRANSLATION: 返回",
+    "next": "NEEDS_TRANSLATION: 下一步",
+    "done": "NEEDS_TRANSLATION: 完成",
+    "close": "NEEDS_TRANSLATION: 关闭"
+  },
+  
+  "auth": {
+    "login": "NEEDS_TRANSLATION: 登录",
+    "logout": "NEEDS_TRANSLATION: 退出登录",
+    "register": "NEEDS_TRANSLATION: 注册",
+    "username": "NEEDS_TRANSLATION: 用户名",
+    "password": "NEEDS_TRANSLATION: 密码",
+    "confirm_password": "NEEDS_TRANSLATION: 确认密码",
+    "forgot_password": "NEEDS_TRANSLATION: 忘记密码",
+    "login_success": "NEEDS_TRANSLATION: 登录成功",
+    "logout_confirm": "NEEDS_TRANSLATION: 确定要退出登录吗？"
+  },
+  
+  "connection": {
+    "connected_lan": "NEEDS_TRANSLATION: 局域网已连接",
+    "connected_relay": "NEEDS_TRANSLATION: 中继已连接",
+    "connecting": "NEEDS_TRANSLATION: 连接中...",
+    "disconnected": "NEEDS_TRANSLATION: 未连接",
+    "network_error": "NEEDS_TRANSLATION: 网络连接失败",
+    "reconnecting": "NEEDS_TRANSLATION: 正在重连..."
+  },
+  
+  "files": {
+    "file_management": "NEEDS_TRANSLATION: 文件管理",
+    "create_folder": "NEEDS_TRANSLATION: 新建文件夹",
+    "upload": "NEEDS_TRANSLATION: 上传",
+    "download": "NEEDS_TRANSLATION: 下载",
+    "delete_confirm": "NEEDS_TRANSLATION: 确定要删除选中的文件吗？",
+    "folder_name": "NEEDS_TRANSLATION: 文件夹名称",
+    "no_files": "NEEDS_TRANSLATION: 暂无文件",
+    "file_count": "NEEDS_TRANSLATION: {count} 个文件",
+    "selected_count": "NEEDS_TRANSLATION: 已选择 {count} 项",
+    "upload_success": "NEEDS_TRANSLATION: 上传成功",
+    "upload_failed": "NEEDS_TRANSLATION: 上传失败",
+    "download_success": "NEEDS_TRANSLATION: 下载成功",
+    "download_failed": "NEEDS_TRANSLATION: 下载失败"
+  },
+  
+  "community": {
+    "community": "NEEDS_TRANSLATION: 社区",
+    "publish_post": "NEEDS_TRANSLATION: 发布帖子",
+    "create_group": "NEEDS_TRANSLATION: 创建群聊",
+    "post_title": "NEEDS_TRANSLATION: 标题",
+    "post_content": "NEEDS_TRANSLATION: 内容",
+    "visibility": "NEEDS_TRANSLATION: 可见性",
+    "public": "NEEDS_TRANSLATION: 公开",
+    "private": "NEEDS_TRANSLATION: 私密",
+    "friends_only": "NEEDS_TRANSLATION: 好友可见",
+    "select_friends": "NEEDS_TRANSLATION: 选择好友",
+    "add_topic": "NEEDS_TRANSLATION: 添加话题",
+    "set_cover": "NEEDS_TRANSLATION: 设置封面",
+    "publish": "NEEDS_TRANSLATION: 发布",
+    "save_draft": "NEEDS_TRANSLATION: 存草稿",
+    "comments": "NEEDS_TRANSLATION: 评论",
+    "likes": "NEEDS_TRANSLATION: 点赞",
+    "no_posts": "NEEDS_TRANSLATION: 暂无帖子"
+  },
+  
+  "user_center": {
+    "user_center": "NEEDS_TRANSLATION: 用户中心",
+    "settings": "NEEDS_TRANSLATION: 设置",
+    "theme": "NEEDS_TRANSLATION: 主题",
+    "light_mode": "NEEDS_TRANSLATION: 浅色模式",
+    "dark_mode": "NEEDS_TRANSLATION: 深色模式",
+    "follow_system": "NEEDS_TRANSLATION: 跟随系统",
+    "storage": "NEEDS_TRANSLATION: 存储",
+    "all_functions": "NEEDS_TRANSLATION: 全部功能",
+    "quick_actions": "NEEDS_TRANSLATION: 快捷操作"
+  },
+  
+  "user_management": {
+    "user_management": "NEEDS_TRANSLATION: 用户管理",
+    "create_user": "NEEDS_TRANSLATION: 新增用户",
+    "user_groups": "NEEDS_TRANSLATION: 用户组",
+    "administrator": "NEEDS_TRANSLATION: 管理员",
+    "normal_user": "NEEDS_TRANSLATION: 普通用户",
+    "account_status": "NEEDS_TRANSLATION: 账号状态",
+    "status_normal": "NEEDS_TRANSLATION: 正常",
+    "status_disabled": "NEEDS_TRANSLATION: 已停用",
+    "status_expired": "NEEDS_TRANSLATION: 已到期",
+    "storage_quota": "NEEDS_TRANSLATION: 存储配额"
+  },
+  
+  "media_picker": {
+    "select_photo": "NEEDS_TRANSLATION: 选择图片",
+    "select_video": "NEEDS_TRANSLATION: 选择视频",
+    "all_photos": "NEEDS_TRANSLATION: 全部图片",
+    "all_videos": "NEEDS_TRANSLATION: 全部视频",
+    "no_media": "NEEDS_TRANSLATION: 暂无媒体文件",
+    "permission_denied": "NEEDS_TRANSLATION: 需要相册访问权限"
+  }
+}

@@ -1,0 +1,383 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../data/repositories/community_repository.dart';
+import '../models/comment.dart';
+import '../models/post.dart';
+import '../models/post_attachment.dart';
+import 'community_provider.dart';
+import 'post_detail_state.dart';
+
+/// 每页评论数量
+const int _commentPageSize = 10;
+
+/// 帖子详情 Provider
+///
+/// 管理帖子详情页的状态和操作
+/// 满足需求 12.1, 14.1, 15.1, 16.1
+final postDetailProvider =
+    NotifierProvider<PostDetailNotifier, PostDetailState>(() {
+      return PostDetailNotifier();
+    });
+
+/// 帖子详情状态管理器
+class PostDetailNotifier extends Notifier<PostDetailState> {
+  late CommunityRepository _repository;
+  String? _currentPostId;
+  final Map<String, List<PostAttachment>> _attachmentsCache = {};
+  static const int _maxAttachmentCacheEntries = 50;
+
+  @override
+  PostDetailState build() {
+    _repository = ref.watch(communityRepositoryProvider);
+    return const PostDetailState();
+  }
+
+  /// 设置帖子并加载附件和评论
+  ///
+  /// 直接使用传入的 Post 对象，只额外加载附件和评论
+  /// 避免重复请求帖子列表接口
+  Future<void> setPost(Post post) async {
+    if (_currentPostId == post.id && state.hasPost) {
+      return; // 已经加载过该帖子
+    }
+    _currentPostId = post.id;
+    final cachedAttachments = _attachmentsCache[post.id];
+
+    // 直接使用传入的 Post 对象
+    state = state.copyWith(
+      post: post,
+      attachments: cachedAttachments ?? const [],
+      comments: const [],
+      likedCommentIds: const <String>{},
+      currentMediaIndex: 0,
+      isLoading: cachedAttachments == null || cachedAttachments.isEmpty,
+      likeCount: post.likes,
+      downloadCount: post.views,
+      clearError: true,
+    );
+
+    // 只加载附件和评论
+    await _loadAttachmentsAndComments();
+  }
+
+  /// 设置当前帖子ID并加载数据（兼容旧逻辑）
+  @Deprecated('请使用 setPost(Post post) 方法，避免重复请求帖子列表')
+  Future<void> setPostId(String postId) async {
+    if (_currentPostId == postId && state.hasPost) {
+      return; // 已经加载过该帖子
+    }
+    _currentPostId = postId;
+    // 重置状态
+    state = const PostDetailState();
+    await loadPost();
+  }
+
+  /// 获取当前帖子ID
+  String? get currentPostId => _currentPostId;
+
+  /// 加载附件和评论（内部方法）
+  Future<void> _loadAttachmentsAndComments() async {
+    if (_currentPostId == null) return;
+
+    try {
+      // 获取帖子附件
+      final attachments = await _repository.getPostAttachments(
+        postId: _currentPostId!,
+      );
+
+      if (_attachmentsCache.length >= _maxAttachmentCacheEntries) {
+        _attachmentsCache.remove(_attachmentsCache.keys.first);
+      }
+      _attachmentsCache[_currentPostId!] = attachments;
+      state = state.copyWith(attachments: attachments, isLoading: false);
+
+      // 加载评论
+      await loadComments();
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] _loadAttachmentsAndComments error: $e');
+      state = state.copyWith(isLoading: false, error: '加载附件失败: $e');
+    }
+  }
+
+  /// 加载帖子详情（仅在没有 Post 对象时使用）
+  /// 满足需求 12.1, 14.1
+  Future<void> loadPost() async {
+    if (_currentPostId == null || state.isLoading) return;
+
+    state = state.copyWith(isLoading: true, clearError: true);
+
+    try {
+      // 获取帖子列表（通过ID筛选）
+      // 注意：实际API可能需要单独的获取帖子详情接口
+      final response = await _repository.getPosts(count: 1, from: 1);
+
+      if (response.success && response.posts.isNotEmpty) {
+        // 查找匹配的帖子
+        final post = response.posts.firstWhere(
+          (p) => p.id == _currentPostId,
+          orElse: () => response.posts.first,
+        );
+
+        // 获取帖子附件
+        final attachments = await _repository.getPostAttachments(
+          postId: _currentPostId!,
+        );
+
+        state = state.copyWith(
+          post: post,
+          attachments: attachments,
+          isLoading: false,
+          likeCount: post.likes,
+          downloadCount: post.views, // 使用 views 作为下载数的近似值
+        );
+
+        // 加载评论
+        await loadComments();
+      } else {
+        state = state.copyWith(
+          isLoading: false,
+          error: response.message.isNotEmpty ? response.message : '帖子不存在',
+        );
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] loadPost error: $e');
+      state = state.copyWith(isLoading: false, error: '加载帖子失败: $e');
+    }
+  }
+
+  /// 加载评论列表
+  /// 满足需求 15.1
+  Future<void> loadComments() async {
+    if (_currentPostId == null || state.isLoadingComments) return;
+
+    state = state.copyWith(isLoadingComments: true, clearError: true);
+
+    try {
+      final response = await _repository.getPostComments(
+        postId: _currentPostId!,
+        count: _commentPageSize,
+        from: 1,
+      );
+
+      if (response.success) {
+        state = state.copyWith(
+          comments: response.comments,
+          isLoadingComments: false,
+          hasMoreComments: response.comments.length >= _commentPageSize,
+          commentPage: 1,
+          commentTotal: response.total,
+          commentCount: response.total,
+        );
+      } else {
+        state = state.copyWith(
+          isLoadingComments: false,
+          error: response.message,
+        );
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] loadComments error: $e');
+      state = state.copyWith(isLoadingComments: false, error: '加载评论失败: $e');
+    }
+  }
+
+  /// 加载更多评论
+  /// 满足需求 15.1
+  Future<void> loadMoreComments() async {
+    if (_currentPostId == null ||
+        state.isLoadingComments ||
+        state.isLoadingMoreComments ||
+        !state.hasMoreComments) {
+      return;
+    }
+
+    state = state.copyWith(isLoadingMoreComments: true, clearError: true);
+
+    try {
+      final nextPage = state.commentPage + 1;
+      final response = await _repository.getPostComments(
+        postId: _currentPostId!,
+        count: _commentPageSize,
+        from: nextPage,
+      );
+
+      if (response.success) {
+        final newComments = [...state.comments, ...response.comments];
+        state = state.copyWith(
+          comments: newComments,
+          isLoadingMoreComments: false,
+          hasMoreComments: response.comments.length >= _commentPageSize,
+          commentPage: nextPage,
+        );
+      } else {
+        state = state.copyWith(
+          isLoadingMoreComments: false,
+          error: response.message,
+        );
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] loadMoreComments error: $e');
+      state = state.copyWith(
+        isLoadingMoreComments: false,
+        error: '加载更多评论失败: $e',
+      );
+    }
+  }
+
+  /// 切换帖子点赞状态
+  /// 满足需求 16.1
+  void toggleLike() {
+    final newIsLiked = !state.isLiked;
+    final newLikeCount = newIsLiked
+        ? state.likeCount + 1
+        : (state.likeCount > 0 ? state.likeCount - 1 : 0);
+
+    state = state.copyWith(isLiked: newIsLiked, likeCount: newLikeCount);
+
+    // TODO: 调用API同步点赞状态
+  }
+
+  /// 添加评论
+  /// 满足需求 15.1
+  Future<bool> addComment(String content) async {
+    if (_currentPostId == null) return false;
+
+    if (content.trim().isEmpty) {
+      state = state.copyWith(error: '评论内容不能为空');
+      return false;
+    }
+
+    state = state.copyWith(isSendingComment: true, clearError: true);
+
+    try {
+      // 获取当前用户名（这里需要从 AuthProvider 获取）
+      // 暂时使用占位符
+      const username = 'current_user';
+
+      final commentId = await _repository.createComment(
+        postId: _currentPostId!,
+        username: username,
+        content: content.trim(),
+      );
+
+      if (commentId != null) {
+        // 创建新评论对象并添加到列表开头
+        final newComment = Comment(
+          id: commentId,
+          content: content.trim(),
+          commentUsername: username,
+          createdAt: DateTime.now(),
+          likes: 0,
+        );
+
+        state = state.copyWith(
+          comments: [newComment, ...state.comments],
+          isSendingComment: false,
+          commentCount: state.commentCount + 1,
+          commentTotal: state.commentTotal + 1,
+        );
+        return true;
+      } else {
+        state = state.copyWith(isSendingComment: false, error: '发送评论失败');
+        return false;
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] addComment error: $e');
+      state = state.copyWith(isSendingComment: false, error: '发送评论失败: $e');
+      return false;
+    }
+  }
+
+  /// 点赞评论
+  /// 满足需求 15.1
+  void likeComment(String commentId) {
+    final likedIds = Set<String>.from(state.likedCommentIds);
+    final comments = List<Comment>.from(state.comments);
+
+    // 查找评论并更新点赞数
+    for (int i = 0; i < comments.length; i++) {
+      final comment = comments[i];
+      if (comment.id == commentId) {
+        final isLiked = likedIds.contains(commentId);
+        if (isLiked) {
+          likedIds.remove(commentId);
+          comments[i] = comment.copyWith(
+            likes: comment.likes > 0 ? comment.likes - 1 : 0,
+          );
+        } else {
+          likedIds.add(commentId);
+          comments[i] = comment.copyWith(likes: comment.likes + 1);
+        }
+        break;
+      }
+    }
+
+    state = state.copyWith(comments: comments, likedCommentIds: likedIds);
+
+    // TODO: 调用API同步点赞状态
+  }
+
+  /// 检查评论是否已点赞
+  bool isCommentLiked(String commentId) {
+    return state.likedCommentIds.contains(commentId);
+  }
+
+  /// 下载媒体
+  /// 满足需求 16.1
+  Future<void> downloadMedia() async {
+    if (state.isDownloading || state.attachments.isEmpty) return;
+
+    state = state.copyWith(
+      isDownloading: true,
+      downloadProgress: 0.0,
+      clearError: true,
+    );
+
+    try {
+      // TODO: 实现实际的下载逻辑
+      // 这里模拟下载进度
+      for (int i = 0; i <= 100; i += 10) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        state = state.copyWith(downloadProgress: i / 100);
+      }
+
+      state = state.copyWith(
+        isDownloading: false,
+        clearDownloadProgress: true,
+        downloadCount: state.downloadCount + 1,
+      );
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] downloadMedia error: $e');
+      state = state.copyWith(
+        isDownloading: false,
+        clearDownloadProgress: true,
+        error: '下载失败: $e',
+      );
+    }
+  }
+
+  /// 设置当前媒体索引
+  void setCurrentMediaIndex(int index) {
+    if (index >= 0 && index < state.attachments.length) {
+      state = state.copyWith(currentMediaIndex: index);
+    }
+  }
+
+  /// 刷新帖子详情
+  Future<void> refresh() async {
+    state = state.copyWith(commentPage: 1, hasMoreComments: true);
+    await loadPost();
+  }
+
+  /// 清除错误
+  void clearError() {
+    state = state.copyWith(clearError: true);
+  }
+
+  /// 重置状态
+  void reset() {
+    _currentPostId = null;
+    _attachmentsCache.clear();
+    state = const PostDetailState();
+  }
+}
