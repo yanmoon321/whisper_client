@@ -45,6 +45,34 @@ class ForegroundTransferService {
     );
   }
 
+  /// App 启动时请求通知权限
+  /// 与 _requestNotificationPermission 不同，此方法不检查"已请求"标记
+  /// 用于在 App 启动时提前请求权限，让用户了解需要此权限
+  Future<void> requestNotificationPermissionOnStartup() async {
+    // 检查当前权限状态
+    final permission =
+        await FlutterForegroundTask.checkNotificationPermission();
+    if (permission == NotificationPermission.granted) {
+      debugPrint('[ForegroundTransferService] 通知权限已授予');
+      return;
+    }
+
+    // 请求权限
+    debugPrint('[ForegroundTransferService] App 启动时请求通知权限...');
+    await FlutterForegroundTask.requestNotificationPermission();
+
+    // 标记已请求，避免后续重复弹窗
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kNotificationPermissionRequested, true);
+
+    // 检查结果
+    final newPermission =
+        await FlutterForegroundTask.checkNotificationPermission();
+    debugPrint(
+      '[ForegroundTransferService] 通知权限请求结果: ${newPermission == NotificationPermission.granted ? "已授予" : "已拒绝"}',
+    );
+  }
+
   /// 请求通知权限（只请求一次，拒绝后不再询问）
   Future<bool> _requestNotificationPermission() async {
     final prefs = await SharedPreferences.getInstance();

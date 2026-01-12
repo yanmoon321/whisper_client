@@ -6,13 +6,15 @@ import 'core/theme/app_colors.dart'; // 导入自定义颜色文件
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'features/files/models/transfer_task_adapter.dart';
 
 import 'core/providers/connection_provider.dart';
 import 'core/services/nas/nas_bridge.dart';
 import 'core/services/transfer/foreground_transfer_service.dart';
 import 'core/providers/theme_provider.dart';
+import 'core/services/image/store/store_provider.dart';
+import 'core/services/image/store/file_store_provider.dart';
+import 'core/services/storage/storage_provider.dart';
+import 'core/services/storage/migration_helper.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -59,15 +61,29 @@ Future<void> main() async {
     );
   };
 
-  // 不再需要手动读取 token，由 AuthNotifier 处理
-  await Hive.initFlutter();
-  Hive.registerAdapter(TransferTaskAdapter());
-
   // 初始化前台传输服务
   await ForegroundTransferService().init();
 
+  // 请求通知权限（用于后台传输进度通知）
+  // 在 App 启动时请求，让用户提前了解需要此权限
+  await ForegroundTransferService().requestNotificationPermissionOnStartup();
+
+  // 执行 Hive -> Drift 一次性迁移
+  // 迁移失败不阻塞启动，允许丢弃旧数据并继续运行
+  final migrationStatus = await MigrationHelper.performMigration();
+  debugPrint('[Main] 存储迁移状态: $migrationStatus');
+
   // 创建 ProviderContainer，用于在 Widget 树外访问 Provider
   final container = ProviderContainer();
+
+  // 初始化缓存存储（SQLite/Drift）- 图片缓存
+  // 这是 Store 的唯一绑定点，未来替换实现只需修改 store_provider.dart
+  await initializeCacheStore(container);
+  await initializeFileImageCacheStore(container);
+
+  // 初始化应用存储（SQLite/Drift）- 传输任务、搜索历史
+  // 这是应用级存储的唯一绑定点，未来替换实现只需修改 storage_provider.dart
+  await initializeAppStorage(container);
 
   // 注册应用生命周期监听，通过 ProviderContainer 访问 connectionProvider
   final appLifecycleObserver = AppLifecycleObserver(container);

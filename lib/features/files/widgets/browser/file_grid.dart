@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/file_node.dart';
 import '../../utils/file_format_utils.dart';
+import '../common/file_cached_image.dart';
 
 /// 文件网格视图
 class FileGrid extends StatelessWidget {
@@ -31,41 +32,42 @@ class FileGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
-    // 底部留白，避免被悬浮导航栏遮挡
     final bottomPadding = 150.h + MediaQuery.of(context).viewPadding.bottom;
+    final gridDelegate = SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: 3,
+      mainAxisSpacing: 1.h,
+      crossAxisSpacing: 12.w,
+      childAspectRatio: 0.85,
+    );
+    final padding = EdgeInsets.only(bottom: bottomPadding);
 
     return GridView.builder(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      cacheExtent: 500,
-      padding: EdgeInsets.only(bottom: bottomPadding),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 1.h,
-        crossAxisSpacing: 12.w,
-        childAspectRatio: 0.85,
-      ),
+      cacheExtent: 250,
+      padding: padding,
+      gridDelegate: gridDelegate,
+      addRepaintBoundaries: true,
       itemCount: files.length,
       itemBuilder: (context, index) {
         final item = files[index];
         final isSelected = selectedIds.contains(item.nodeid);
 
-        return RepaintBoundary(
-          child: _FileGridItem(
-            item: item,
-            isSelected: isSelected,
-            isSelectionMode: isSelectionMode,
-            appColors: appColors,
-            onTap: () {
-              if (isSelectionMode) {
-                onSelectionChanged?.call(item);
-              } else {
-                onOpen?.call(item);
-              }
-            },
-            onLongPress: () => onLongPress?.call(item),
-            onMoreTap: () => onMoreTap?.call(item),
-            onSelectionTap: () => onSelectionChanged?.call(item),
-          ),
+        return _FileGridItem(
+          key: ValueKey(item.nodeid),
+          item: item,
+          isSelected: isSelected,
+          isSelectionMode: isSelectionMode,
+          appColors: appColors,
+          onTap: () {
+            if (isSelectionMode) {
+              onSelectionChanged?.call(item);
+            } else {
+              onOpen?.call(item);
+            }
+          },
+          onLongPress: () => onLongPress?.call(item),
+          onMoreTap: () => onMoreTap?.call(item),
+          onSelectionTap: () => onSelectionChanged?.call(item),
         );
       },
     );
@@ -84,10 +86,11 @@ class _FileGridItem extends StatelessWidget {
   final VoidCallback? onSelectionTap;
 
   const _FileGridItem({
+    super.key,
     required this.item,
     required this.isSelected,
     required this.isSelectionMode,
-    this.appColors,
+    required this.appColors,
     this.onTap,
     this.onLongPress,
     this.onMoreTap,
@@ -98,7 +101,6 @@ class _FileGridItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final selectedBgColor =
         appColors?.selectedBackground ?? const Color(0xFFE3F2FD);
-    // 文件网格项背景：统一使用主题的卡片背景色
     final normalBgColor = appColors?.cardBackground ?? Colors.white;
     final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
     final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
@@ -165,6 +167,26 @@ class _FileGridItem extends StatelessWidget {
   }
 
   Widget _buildFileIcon() {
+    if (item.type == FileType.image) {
+      return SizedBox(
+        width: double.infinity,
+        height: double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(32.r),
+          child: FileCachedImage(
+            file: item,
+            thumbnail: true,
+            fit: BoxFit.cover,
+            placeholder: Center(child: _buildDefaultFileIcon()),
+            errorWidget: Center(child: _buildDefaultFileIcon()),
+          ),
+        ),
+      );
+    }
+    return Center(child: _buildDefaultFileIcon());
+  }
+
+  Widget _buildDefaultFileIcon() {
     final (iconData, iconColor) = FileFormatUtils.getFileIcon(item.name);
     return Icon(iconData, size: 56.r, color: iconColor);
   }

@@ -25,19 +25,22 @@ class MainTabPage extends ConsumerStatefulWidget {
 
 class _MainTabPageState extends ConsumerState<MainTabPage> {
   late int _currentIndex;
+  late final List<Widget> _pages;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex;
+    // 只初始化一次，避免每次 build 都创建新实例
+    _pages = [
+      const CommunityPage(),
+      const MessageListPage(),
+      FileManagementPage(
+        showCreateFolderOnLoad: widget.openCreateFolderOnStart,
+      ),
+      const UserCenterPage(),
+    ];
   }
-
-  List<Widget> _pages(BuildContext context) => [
-    const CommunityPage(),
-    const MessageListPage(),
-    FileManagementPage(showCreateFolderOnLoad: widget.openCreateFolderOnStart),
-    const UserCenterPage(),
-  ];
 
   /// 处理 Tab 点击
   void _onTabTap(int index) {
@@ -53,49 +56,73 @@ class _MainTabPageState extends ConsumerState<MainTabPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 监听文件选择模式
-    final isFileSelectionMode = ref.watch(fileSelectionProvider);
-    // 只有在文件页(index=2)且处于选择模式时，才隐藏底部导航
-    final bool hideBottomBar = (_currentIndex == 2 && isFileSelectionMode);
-
     return Scaffold(
       resizeToAvoidBottomInset: false,
       extendBody: true,
-      // backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          IndexedStack(index: _currentIndex, children: _pages(context)),
-          Positioned(
-            left: 20.w,
-            right: 20.w,
-            bottom: 40.h,
-            child: IgnorePointer(
-              ignoring: hideBottomBar,
-              child: AnimatedOpacity(
-                duration: hideBottomBar
-                    ? const Duration(milliseconds: 0)
-                    : const Duration(milliseconds: 200),
-                curve: hideBottomBar
-                    ? Curves.easeOut
-                    : const Interval(0.6, 1, curve: Curves.easeIn),
-                opacity: hideBottomBar ? 0.0 : 1.0,
-                child: SafeArea(
-                  bottom: false,
-                  minimum: EdgeInsets.only(bottom: 8.h),
-                  child: _FloatingBottomBar(
-                    currentIndex: _currentIndex,
-                    onTapIndex: _onTabTap,
-                    onPublish: () {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(const SnackBar(content: Text('发布入口待接入')));
-                    },
-                  ),
-                ),
-              ),
-            ),
+          IndexedStack(index: _currentIndex, children: _pages),
+          // 将 fileSelectionProvider 的监听移到 _BottomBarWrapper 中
+          // 避免整个 MainTabPage 因为选择模式变化而重建
+          _BottomBarWrapper(
+            currentIndex: _currentIndex,
+            onTapIndex: _onTabTap,
+            onPublish: () {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('发布入口待接入')));
+            },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 底部导航栏包装器，独立监听 fileSelectionProvider
+/// 避免选择模式变化时触发整个 MainTabPage 重建
+class _BottomBarWrapper extends ConsumerWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTapIndex;
+  final VoidCallback onPublish;
+
+  const _BottomBarWrapper({
+    required this.currentIndex,
+    required this.onTapIndex,
+    required this.onPublish,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 只在这里监听文件选择模式
+    final isFileSelectionMode = ref.watch(fileSelectionProvider);
+    // 只有在文件页(index=2)且处于选择模式时，才隐藏底部导航
+    final bool hideBottomBar = (currentIndex == 2 && isFileSelectionMode);
+
+    return Positioned(
+      left: 20.w,
+      right: 20.w,
+      bottom: 40.h,
+      child: IgnorePointer(
+        ignoring: hideBottomBar,
+        child: AnimatedOpacity(
+          duration: hideBottomBar
+              ? const Duration(milliseconds: 0)
+              : const Duration(milliseconds: 200),
+          curve: hideBottomBar
+              ? Curves.easeOut
+              : const Interval(0.6, 1, curve: Curves.easeIn),
+          opacity: hideBottomBar ? 0.0 : 1.0,
+          child: SafeArea(
+            bottom: false,
+            minimum: EdgeInsets.only(bottom: 8.h),
+            child: _FloatingBottomBar(
+              currentIndex: currentIndex,
+              onTapIndex: onTapIndex,
+              onPublish: onPublish,
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +8,13 @@ import '../../../../core/providers/connection_provider.dart';
 import '../../../../core/services/image/image_cache_service.dart';
 import '../../models/post_attachment.dart';
 
-/// 全屏图片查看器
-/// 使用 photo_view 库实现，支持缩放、滑动切换、双击放大
+/// 全屏图片/视频查看器
+///
+/// 功能特性：
+/// - 使用 photo_view 库实现缩放、滑动切换
+/// - 默认显示缩略图，点击"查看原图"加载原图
+/// - 视频显示播放图标
+/// - 快速点击关闭（不影响缩放手势）
 class FullscreenImageViewer extends ConsumerStatefulWidget {
   final List<PostAttachment> images;
   final int initialIndex;
@@ -38,8 +40,8 @@ class FullscreenImageViewer extends ConsumerStatefulWidget {
       PageRouteBuilder(
         opaque: false,
         barrierColor: Colors.black,
-        transitionDuration: const Duration(milliseconds: 200),
-        reverseTransitionDuration: const Duration(milliseconds: 150),
+        transitionDuration: const Duration(milliseconds: 150),
+        reverseTransitionDuration: Duration.zero,
         pageBuilder: (context, animation, secondaryAnimation) {
           return FullscreenImageViewer(
             images: images,
@@ -64,6 +66,15 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
   late PageController _pageController;
   late int _currentIndex;
 
+  // 快速点击检测
+  Offset? _pointerDownPosition;
+  DateTime? _pointerDownTime;
+
+  // 原图状态跟踪
+  final Map<int, bool> _hasOriginalMap = {};
+  final Map<int, bool> _loadingOriginalMap = {};
+  final Map<int, VoidCallback> _loadOriginalCallbacks = {};
+
   @override
   void initState() {
     super.initState();
@@ -77,8 +88,53 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
     super.dispose();
   }
 
+  /// 处理 pointer down 事件
+  void _onPointerDown(PointerDownEvent event) {
+    _pointerDownPosition = event.position;
+    _pointerDownTime = DateTime.now();
+  }
+
+  /// 处理 pointer up 事件，检测是否为快速点击
+  void _onPointerUp(PointerUpEvent event) {
+    if (_pointerDownPosition == null || _pointerDownTime == null) return;
+
+    final distance = (event.position - _pointerDownPosition!).distance;
+    final duration = DateTime.now().difference(_pointerDownTime!);
+
+    // 快速点击判定：移动距离 < 20 像素，按下时间 < 200ms
+    // 长按（> 300ms）不触发关闭，为以后添加长按功能做准备
+    if (distance < 20 && duration.inMilliseconds < 200) {
+      Navigator.of(context).pop();
+    }
+
+    _pointerDownPosition = null;
+    _pointerDownTime = null;
+  }
+
+  /// 更新原图加载状态
+  void _updateOriginalStatus(
+    int index, {
+    required bool hasOriginal,
+    required bool loading,
+  }) {
+    setState(() {
+      _hasOriginalMap[index] = hasOriginal;
+      _loadingOriginalMap[index] = loading;
+    });
+  }
+
+  /// 注册加载原图的回调
+  void _registerLoadOriginalCallback(int index, VoidCallback callback) {
+    _loadOriginalCallbacks[index] = callback;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final hasOriginal = _hasOriginalMap[_currentIndex] ?? false;
+    final loadingOriginal = _loadingOriginalMap[_currentIndex] ?? false;
+    final currentImage = widget.images[_currentIndex];
+    final isVideo = currentImage.mediaType == MediaType.video;
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
         statusBarColor: Colors.transparent,
@@ -90,69 +146,120 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
         extendBodyBehindAppBar: true,
         body: Stack(
           children: [
-            // PhotoViewGallery 占满全屏
-            PhotoViewGallery.builder(
-              scrollPhysics: const BouncingScrollPhysics(),
-              pageController: _pageController,
-              itemCount: widget.images.length,
-              onPageChanged: (index) {
-                setState(() => _currentIndex = index);
-              },
-              builder: (context, index) {
-                return _buildPhotoViewItem(widget.images[index]);
-              },
-              backgroundDecoration: const BoxDecoration(color: Colors.black),
-              loadingBuilder: (context, event) => Center(
-                child: CircularProgressIndicator(
-                  color: Colors.white,
-                  strokeWidth: 3,
-                  value: event == null
-                      ? null
-                      : event.cumulativeBytesLoaded /
-                            (event.expectedTotalBytes ?? 1),
+            // 使用 Listener 捕获原始 pointer 事件，实现快速点击关闭
+            Listener(
+              onPointerDown: _onPointerDown,
+              onPointerUp: _onPointerUp,
+              child: PhotoViewGallery.builder(
+                scrollPhysics: const BouncingScrollPhysics(),
+                pageController: _pageController,
+                itemCount: widget.images.length,
+                onPageChanged: (index) {
+                  setState(() => _currentIndex = index);
+                },
+                builder: (context, index) {
+                  return _buildPhotoViewItem(widget.images[index], index);
+                },
+                backgroundDecoration: const BoxDecoration(color: Colors.black),
+                loadingBuilder: (context, event) => Center(
+                  child: CircularProgressIndicator(
+                    color: Colors.white,
+                    strokeWidth: 3,
+                    value: event == null
+                        ? null
+                        : event.cumulativeBytesLoaded /
+                              (event.expectedTotalBytes ?? 1),
+                  ),
                 ),
-              ),
-            ),
-            // 点击关闭的透明层
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
-                behavior: HitTestBehavior.translucent,
-                child: const SizedBox.expand(),
               ),
             ),
             // 顶部栏
             _buildTopBar(),
             // 底部指示器
             if (widget.images.length > 1) _buildBottomIndicator(),
+            // 查看原图按钮（非视频且未加载原图时显示）
+            if (!isVideo && !hasOriginal)
+              _buildLoadOriginalButton(loadingOriginal),
           ],
         ),
       ),
     );
   }
 
-  PhotoViewGalleryPageOptions _buildPhotoViewItem(PostAttachment image) {
+  PhotoViewGalleryPageOptions _buildPhotoViewItem(
+    PostAttachment image,
+    int index,
+  ) {
     final uuid = image.storageUuid ?? widget.storageUuid ?? '';
     final api = ref.read(connectionProvider.notifier).api;
     final mediaQuery = MediaQuery.of(context);
     final topPadding = mediaQuery.padding.top;
     final bottomPadding = mediaQuery.padding.bottom;
 
-    // 使用 customChild 包装带 padding 的图片
-    // 这样默认状态下图片在安全区域内，放大后可以穿过状态栏
     return PhotoViewGalleryPageOptions.customChild(
       child: _NasPhotoViewChild(
+        index: index,
         storageUuid: uuid,
         postUsername: widget.postUsername,
         path: image.fullPath,
         api: api,
         topPadding: topPadding,
         bottomPadding: bottomPadding,
+        isVideo: image.mediaType == MediaType.video,
+        onStatusChanged: (hasOriginal, loading) {
+          _updateOriginalStatus(
+            index,
+            hasOriginal: hasOriginal,
+            loading: loading,
+          );
+        },
+        onRegisterCallback: (callback) {
+          _registerLoadOriginalCallback(index, callback);
+        },
       ),
       minScale: PhotoViewComputedScale.contained,
       maxScale: PhotoViewComputedScale.covered * 3,
       initialScale: PhotoViewComputedScale.contained,
       basePosition: Alignment.center,
+    );
+  }
+
+  /// 构建"查看原图"按钮
+  Widget _buildLoadOriginalButton(bool loading) {
+    final bottomPadding = MediaQuery.of(context).padding.bottom;
+    return Positioned(
+      bottom: bottomPadding + 120.h,
+      left: 0,
+      right: 0,
+      child: Center(
+        child: GestureDetector(
+          onTap: () {
+            final callback = _loadOriginalCallbacks[_currentIndex];
+            callback?.call();
+          },
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(48.r),
+              border: Border.all(color: Colors.white54),
+            ),
+            child: loading
+                ? SizedBox(
+                    width: 24.r,
+                    height: 24.r,
+                    child: const CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : Text(
+                    '查看原图',
+                    style: TextStyle(color: Colors.white, fontSize: 28.sp),
+                  ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -228,21 +335,35 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
 }
 
 /// NAS 图片加载组件（用于 PhotoView.customChild）
+///
+/// 功能特性：
+/// - 默认加载缩略图
+/// - 通过回调通知父组件原图加载状态
+/// - 使用 gaplessPlayback 实现无闪烁切换
+/// - 视频显示播放图标
 class _NasPhotoViewChild extends StatefulWidget {
+  final int index;
   final String storageUuid;
   final String postUsername;
   final String path;
   final dynamic api;
   final double topPadding;
   final double bottomPadding;
+  final bool isVideo;
+  final void Function(bool hasOriginal, bool loading) onStatusChanged;
+  final void Function(VoidCallback callback) onRegisterCallback;
 
   const _NasPhotoViewChild({
+    required this.index,
     required this.storageUuid,
     required this.postUsername,
     required this.path,
     required this.api,
     required this.topPadding,
     required this.bottomPadding,
+    required this.onStatusChanged,
+    required this.onRegisterCallback,
+    this.isVideo = false,
   });
 
   @override
@@ -250,9 +371,18 @@ class _NasPhotoViewChild extends StatefulWidget {
 }
 
 class _NasPhotoViewChildState extends State<_NasPhotoViewChild> {
-  Uint8List? _imageData;
   bool _isLoading = true;
-  Object? _error;
+  String? _error;
+  bool _loadingOriginal = false;
+
+  /// 当前显示的图片数据（缩略图或原图）
+  Uint8List? _displayData;
+
+  /// 是否已加载原图
+  bool _hasOriginal = false;
+
+  /// 请求令牌（用于竞态保护）
+  int _requestToken = 0;
 
   String get _cacheKey {
     final normalizedPath = widget.path.startsWith('/')
@@ -264,13 +394,92 @@ class _NasPhotoViewChildState extends State<_NasPhotoViewChild> {
   @override
   void initState() {
     super.initState();
-    _loadImage();
+    // 注册加载原图的回调
+    widget.onRegisterCallback(_loadOriginal);
+    _loadInitial();
   }
 
-  Future<void> _loadImage() async {
+  @override
+  void didUpdateWidget(_NasPhotoViewChild oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.storageUuid != oldWidget.storageUuid ||
+        widget.postUsername != oldWidget.postUsername ||
+        widget.path != oldWidget.path) {
+      _requestToken++;
+      _loadInitial();
+    }
+  }
+
+  Future<void> _loadInitial() async {
+    final token = ++_requestToken;
+
+    setState(() {
+      _isLoading = true;
+      _error = null;
+      _hasOriginal = false;
+    });
+
     try {
       final cacheService = ImageCacheService.instance;
-      final data = await cacheService.getOrDownload(
+
+      // 1. 尝试获取原图缓存（不下载）
+      final originalData = await cacheService.getOrDownload(
+        _cacheKey,
+        thumbnail: false,
+        downloader: () async => null,
+      );
+
+      if (!mounted || token != _requestToken) return;
+
+      if (originalData != null) {
+        setState(() {
+          _displayData = originalData;
+          _hasOriginal = true;
+          _isLoading = false;
+        });
+        widget.onStatusChanged(true, false);
+        return;
+      }
+
+      // 2. 获取缩略图（如果没缓存则下载）
+      final thumbData = await cacheService.getOrDownload(
+        _cacheKey,
+        thumbnail: true,
+        downloader: () => widget.api.downloadNormalFile(
+          storageUuid: widget.storageUuid,
+          postUsername: widget.postUsername,
+          path: widget.path,
+          thumbnail: true,
+        ),
+      );
+
+      if (!mounted || token != _requestToken) return;
+
+      setState(() {
+        _displayData = thumbData;
+        _hasOriginal = false;
+        _isLoading = false;
+        _error = thumbData == null ? '图片加载失败' : null;
+      });
+      widget.onStatusChanged(false, false);
+    } catch (e) {
+      if (!mounted || token != _requestToken) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.toString();
+      });
+      widget.onStatusChanged(false, false);
+    }
+  }
+
+  Future<void> _loadOriginal() async {
+    if (_loadingOriginal || _hasOriginal) return;
+
+    setState(() => _loadingOriginal = true);
+    widget.onStatusChanged(false, true);
+
+    try {
+      final originalData = await ImageCacheService.instance.getOrDownload(
         _cacheKey,
         thumbnail: false,
         downloader: () => widget.api.downloadNormalFile(
@@ -283,148 +492,89 @@ class _NasPhotoViewChildState extends State<_NasPhotoViewChild> {
 
       if (!mounted) return;
 
-      if (data != null && data.isNotEmpty) {
+      if (originalData != null) {
         setState(() {
-          _imageData = data;
-          _isLoading = false;
+          _displayData = originalData;
+          _hasOriginal = true;
+          _loadingOriginal = false;
         });
+        widget.onStatusChanged(true, false);
       } else {
-        setState(() {
-          _error = Exception('图片加载失败');
-          _isLoading = false;
-        });
+        setState(() => _loadingOriginal = false);
+        widget.onStatusChanged(false, false);
       }
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e;
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() => _loadingOriginal = false);
+        widget.onStatusChanged(false, false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Center(
+      return const Center(
         child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3),
       );
     }
 
-    if (_error != null || _imageData == null) {
-      return Padding(
-        padding: EdgeInsets.only(
-          top: widget.topPadding,
-          bottom: widget.bottomPadding,
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.broken_image_outlined,
-              size: 128.r,
-              color: Colors.white54,
-            ),
-            SizedBox(height: 32.h),
-            Text(
-              '图片加载失败',
-              style: TextStyle(fontSize: 28.sp, color: Colors.white54),
-            ),
-          ],
-        ),
-      );
+    if (_error != null || _displayData == null) {
+      return _buildErrorWidget();
     }
 
-    // 给图片添加安全区域 padding
-    // 默认状态下图片在安全区域内，放大后可以穿过状态栏
+    return Stack(
+      children: [
+        // 图片 - 使用 gaplessPlayback 实现无闪烁切换
+        Center(
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: widget.topPadding,
+              bottom: widget.bottomPadding,
+            ),
+            child: Image.memory(
+              _displayData!,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+
+        // 视频播放图标
+        if (widget.isVideo)
+          Center(
+            child: Container(
+              width: 96.r,
+              height: 96.r,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.9),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.play_arrow, size: 64.r, color: Colors.black87),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildErrorWidget() {
     return Padding(
       padding: EdgeInsets.only(
         top: widget.topPadding,
         bottom: widget.bottomPadding,
       ),
-      child: Image.memory(
-        _imageData!,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.high,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.broken_image_outlined, size: 128.r, color: Colors.white54),
+          SizedBox(height: 32.h),
+          Text(
+            _error ?? '图片加载失败',
+            style: TextStyle(fontSize: 28.sp, color: Colors.white54),
+          ),
+        ],
       ),
     );
   }
-}
-
-/// 自定义 ImageProvider（保留用于其他场景）
-class NasImageProvider extends ImageProvider<NasImageProvider> {
-  final String storageUuid;
-  final String postUsername;
-  final String path;
-  final dynamic api;
-
-  NasImageProvider({
-    required this.storageUuid,
-    required this.postUsername,
-    required this.path,
-    required this.api,
-  });
-
-  String get _cacheKey {
-    final normalizedPath = path.startsWith('/') ? path.substring(1) : path;
-    return '$storageUuid/$postUsername/$normalizedPath';
-  }
-
-  @override
-  Future<NasImageProvider> obtainKey(ImageConfiguration configuration) {
-    return SynchronousFuture<NasImageProvider>(this);
-  }
-
-  @override
-  ImageStreamCompleter loadImage(
-    NasImageProvider key,
-    ImageDecoderCallback decode,
-  ) {
-    return MultiFrameImageStreamCompleter(
-      codec: _loadAsync(key, decode),
-      scale: 1.0,
-      informationCollector: () => <DiagnosticsNode>[
-        DiagnosticsProperty<NasImageProvider>('Image provider', this),
-      ],
-    );
-  }
-
-  Future<ui.Codec> _loadAsync(
-    NasImageProvider key,
-    ImageDecoderCallback decode,
-  ) async {
-    final cacheService = ImageCacheService.instance;
-    final data = await cacheService.getOrDownload(
-      _cacheKey,
-      thumbnail: false,
-      downloader: () => api.downloadNormalFile(
-        storageUuid: storageUuid,
-        postUsername: postUsername,
-        path: path,
-        thumbnail: false,
-      ),
-    );
-
-    if (data == null || data.isEmpty) {
-      throw Exception('图片加载失败: $_cacheKey');
-    }
-
-    final buffer = await ui.ImmutableBuffer.fromUint8List(data);
-    return decode(buffer);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is NasImageProvider &&
-        other.storageUuid == storageUuid &&
-        other.postUsername == postUsername &&
-        other.path == path;
-  }
-
-  @override
-  int get hashCode => Object.hash(storageUuid, postUsername, path);
-
-  @override
-  String toString() => 'NasImageProvider($_cacheKey)';
 }

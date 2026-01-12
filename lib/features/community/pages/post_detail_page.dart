@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/toast/app_toast.dart';
 import '../models/post.dart';
 import '../models/post_attachment.dart';
 import '../models/comment.dart';
 import '../providers/post_detail_provider.dart';
 import '../providers/post_detail_state.dart';
+import '../providers/community_provider.dart';
+import '../widgets/detail/attachment_list.dart';
 import '../widgets/detail/media_carousel.dart';
 import '../widgets/detail/post_content_section.dart';
 import '../widgets/detail/comment_section.dart';
@@ -72,17 +75,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
   /// 构建顶部导航栏
   Widget _buildAppBar(BuildContext context, Post post, AppColors? appColors) {
+    // 获取当前登录用户名
+    final currentUsername = ref.watch(authProvider).username;
+    // 判断是否是当前用户发布的帖子
+    final isOwnPost =
+        currentUsername != null && currentUsername == post.postUsername;
+
     return Container(
       padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
-      decoration: BoxDecoration(
-        color: appColors?.scaffoldBackground,
-        border: Border(
-          bottom: BorderSide(
-            color: appColors?.dividerColor ?? Colors.grey[200]!,
-            width: 1,
-          ),
-        ),
-      ),
+      color: appColors?.scaffoldBackground,
       child: SizedBox(
         height: 112.h,
         child: Row(
@@ -103,39 +104,14 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
                       child: SizedBox(
                         width: 64.r,
                         height: 64.r,
-                        child:
-                            post.authorAvatar != null &&
-                                post.authorAvatar!.isNotEmpty
-                            ? CachedNetworkImage(
-                                imageUrl: post.authorAvatar!,
-                                fit: BoxFit.cover,
-                                memCacheWidth: 128,
-                                memCacheHeight: 128,
-                                placeholder: (context, url) => Container(
-                                  color: appColors?.cardBackground,
-                                  child: Icon(
-                                    Icons.person,
-                                    size: 32.r,
-                                    color: appColors?.secondaryIconColor,
-                                  ),
-                                ),
-                                errorWidget: (context, url, error) => Container(
-                                  color: appColors?.cardBackground,
-                                  child: Icon(
-                                    Icons.person,
-                                    size: 32.r,
-                                    color: appColors?.secondaryIconColor,
-                                  ),
-                                ),
-                              )
-                            : Container(
-                                color: appColors?.cardBackground,
-                                child: Icon(
-                                  Icons.person,
-                                  size: 32.r,
-                                  color: appColors?.secondaryIconColor,
-                                ),
-                              ),
+                        child: Container(
+                          color: appColors?.cardBackground,
+                          child: Icon(
+                            Icons.person,
+                            size: 32.r,
+                            color: appColors?.secondaryIconColor,
+                          ),
+                        ),
                       ),
                     ),
                     SizedBox(width: 16.w),
@@ -180,6 +156,16 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               ),
               onPressed: _handleShare,
             ),
+            // 删除按钮（仅当前用户发布的帖子显示）
+            if (isOwnPost)
+              IconButton(
+                icon: Icon(
+                  Icons.delete_outline,
+                  color: appColors?.iconColor,
+                  size: 44.r,
+                ),
+                onPressed: () => _handleDelete(context, post, appColors),
+              ),
           ],
         ),
       ),
@@ -200,17 +186,37 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 媒体轮播区域
+            // 1. 媒体轮播区域（仅图片/视频）
             _buildMediaSection(post, state, appColors),
-            // 帖子内容区
-            PostContentSection(post: post, onTagTap: _handleTagTap),
-            // 分隔线
-            Divider(
-              color: appColors?.dividerColor,
-              height: 16.h,
-              thickness: 16.h,
+            // 2. 标题
+            SizedBox(height: 24.h),
+            PostTitle(title: post.title),
+            // 3. 正文内容
+            if (post.content.isNotEmpty) ...[
+              SizedBox(height: 16.h),
+              PostContent(content: post.content),
+            ],
+            // 4. 附件列表（所有格式）
+            if (state.fileAttachments.isNotEmpty) ...[
+              SizedBox(height: 24.h),
+              AttachmentList(
+                attachments: state.fileAttachments,
+                onTap: (attachment) => _handleAttachmentTap(attachment),
+              ),
+            ],
+            // 5. 话题标签
+            if (post.tags.isNotEmpty) ...[
+              SizedBox(height: 24.h),
+              PostTags(tags: post.tags, onTagTap: _handleTagTap),
+            ],
+            // 6. 日期+位置
+            SizedBox(height: 24.h),
+            PostPublishInfo(
+              createdAt: post.createdAt,
+              location: post.postPosition,
             ),
             // 评论区
+            SizedBox(height: 32.h),
             CommentSection(
               comments: state.comments,
               totalCount: state.commentTotal,
@@ -233,7 +239,14 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     );
   }
 
+  /// 处理附件点击
+  void _handleAttachmentTap(PostAttachment attachment) {
+    // TODO: 实现附件下载/预览
+    AppToast.info('附件下载功能开发中');
+  }
+
   /// 构建媒体区域（独立处理加载状态）
+  /// 仅显示轮播图附件（图片/视频）
   Widget _buildMediaSection(
     Post post,
     PostDetailState state,
@@ -242,7 +255,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     // 检查 state 中的附件是否属于当前帖子
     // 如果 state.post 为空或 ID 不匹配，说明附件数据是旧的，需要显示 loading
     final isCurrentPost = state.post?.id == post.id;
-    final hasValidAttachments = isCurrentPost && state.attachments.isNotEmpty;
+    final carousels = state.carouselAttachments;
+    final hasValidCarousels = isCurrentPost && carousels.isNotEmpty;
 
     // 计算动态高度：最小 30%，最大 60% 屏幕高度
     final screenHeight = MediaQuery.of(context).size.height;
@@ -288,12 +302,12 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       return const SizedBox.shrink();
     }
 
-    // 有附件时显示媒体轮播
-    if (hasValidAttachments) {
+    // 有轮播图附件时显示媒体轮播
+    if (hasValidCarousels) {
       return SizedBox(
         height: mediaHeight,
         child: MediaCarousel(
-          items: state.attachments,
+          items: carousels,
           postUsername: post.postUsername,
           storageUuid: post.storageUuid,
           currentIndex: state.currentMediaIndex,
@@ -301,12 +315,12 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
             ref.read(postDetailProvider.notifier).setCurrentMediaIndex(index);
           },
           onItemTap: (index, item) =>
-              _handleMediaTap(context, state.attachments, index, item),
+              _handleMediaTap(context, carousels, index, item),
         ),
       );
     }
 
-    // 没有附件，不显示媒体区域
+    // 没有轮播图附件，不显示媒体区域
     return const SizedBox.shrink();
   }
 
@@ -444,9 +458,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   Future<void> _submitComment(BuildContext context) async {
     final content = _commentController.text.trim();
     if (content.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('评论内容不能为空')));
+      AppToast.warning('评论内容不能为空');
       return;
     }
 
@@ -459,13 +471,16 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         .read(postDetailProvider.notifier)
         .addComment(finalContent);
 
-    if (success && mounted) {
-      _commentController.clear();
-      setState(() => _replyToUser = null);
-      Navigator.pop(context);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('评论发送成功')));
+    if (mounted) {
+      if (success) {
+        _commentController.clear();
+        setState(() => _replyToUser = null);
+        Navigator.pop(this.context);
+        AppToast.success('评论发送成功');
+      } else {
+        final error = ref.read(postDetailProvider).error;
+        AppToast.error(error ?? '评论发送失败');
+      }
     }
   }
 
@@ -491,24 +506,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         initialIndex: imageIndex >= 0 ? imageIndex : 0,
       );
     } else if (item.mediaType == MediaType.video) {
-      // TODO: 打开视频播放器
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('视频播放功能开发中')));
+      AppToast.info('视频播放功能开发中');
     } else {
-      // TODO: 打开文档预览
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('文档预览功能开发中')));
+      AppToast.info('文档预览功能开发中');
     }
   }
 
   /// 处理话题标签点击
   void _handleTagTap(String tag) {
-    // TODO: 导航到话题搜索结果页
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('搜索话题: #$tag')));
+    AppToast.info('搜索话题: #$tag');
   }
 
   /// 处理回复点击
@@ -526,18 +532,80 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
   /// 处理关注
   void _handleFollow() {
-    // TODO: 实现关注功能
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('关注功能开发中')));
+    AppToast.info('关注功能开发中');
   }
 
   /// 处理分享
   void _handleShare() {
-    // TODO: 实现分享功能
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('分享功能开发中')));
+    AppToast.info('分享功能开发中');
+  }
+
+  /// 处理删除帖子
+  Future<void> _handleDelete(
+    BuildContext context,
+    Post post,
+    AppColors? appColors,
+  ) async {
+    // 显示确认对话框
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: appColors?.scaffoldBackground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24.r),
+        ),
+        title: Text(
+          '删除帖子',
+          style: TextStyle(
+            fontSize: 32.sp,
+            fontWeight: FontWeight.w600,
+            color: appColors?.defaultTextColor,
+          ),
+        ),
+        content: Text(
+          '确定要删除这篇帖子吗？删除后无法恢复。',
+          style: TextStyle(fontSize: 28.sp, color: appColors?.explainTextColor),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(
+              '取消',
+              style: TextStyle(fontSize: 28.sp, color: appColors?.hintText),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              '删除',
+              style: TextStyle(
+                fontSize: 28.sp,
+                color: Colors.red,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    // 调用删除接口（Authorization 由 Dio 拦截器统一添加）
+    final repository = ref.read(communityRepositoryProvider);
+    final result = await repository.removePosts(postIds: [post.id]);
+
+    if (!mounted) return;
+
+    if (result.success) {
+      // 删除成功，刷新社区列表并返回
+      ref.read(communityProvider.notifier).refreshPosts();
+      AppToast.success('帖子已删除');
+      Navigator.pop(this.context);
+    } else {
+      // 删除失败，显示错误信息
+      AppToast.error(result.message.isNotEmpty ? result.message : '删除失败');
+    }
   }
 
   /// 导航到用户主页

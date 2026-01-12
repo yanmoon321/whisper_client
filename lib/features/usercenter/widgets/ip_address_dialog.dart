@@ -4,22 +4,30 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/toast/app_toast.dart';
 
-/// IP地址弹窗组件
-/// 显示局域网连接地址，支持复制到剪贴板
+/// 连接信息弹窗组件
+/// 显示局域网IP地址或中继PeerID，支持复制到剪贴板
 class IpAddressDialog extends StatelessWidget {
-  /// 用于显示的IP地址（不含端口）
-  final String ipAddress;
+  /// 弹窗标题
+  final String title;
 
-  /// 完整地址（IP:Port），用于复制
+  /// 说明文字
+  final String description;
+
+  /// 用于显示的地址（可能是IP或PeerID的缩略形式）
+  final String displayAddress;
+
+  /// 完整地址，用于复制
   final String fullAddress;
 
   const IpAddressDialog({
     super.key,
-    required this.ipAddress,
+    required this.title,
+    required this.description,
+    required this.displayAddress,
     required this.fullAddress,
   });
 
-  /// 显示IP地址弹窗
+  /// 显示局域网IP地址弹窗
   ///
   /// [context] BuildContext
   /// [baseUrl] 完整的URL地址，例如 http://192.168.0.113:8080
@@ -31,13 +39,35 @@ class IpAddressDialog extends StatelessWidget {
       ipPort = '${uri.host}:${uri.port}';
     } catch (_) {}
 
-    // 只显示IP部分用于展示
-    String ipOnly = ipPort.split(':').first;
+    showDialog(
+      context: context,
+      builder: (context) => IpAddressDialog(
+        title: '局域网地址',
+        description: '当前通过IPv4地址局域网连接到设备。',
+        displayAddress: ipPort,
+        fullAddress: ipPort,
+      ),
+    );
+  }
+
+  /// 显示中继连接PeerID弹窗
+  ///
+  /// [context] BuildContext
+  /// [peerId] NAS的PeerID
+  static void showRelay(BuildContext context, {required String peerId}) {
+    // PeerID 太长，只显示前 12 位
+    String shortPeerId = peerId.length > 12
+        ? '${peerId.substring(0, 12)}...'
+        : peerId;
 
     showDialog(
       context: context,
-      builder: (context) =>
-          IpAddressDialog(ipAddress: ipOnly, fullAddress: ipPort),
+      builder: (context) => IpAddressDialog(
+        title: '中继连接',
+        description: '当前通过P2P中继服务器连接到设备。',
+        displayAddress: shortPeerId,
+        fullAddress: peerId,
+      ),
     );
   }
 
@@ -77,7 +107,7 @@ class IpAddressDialog extends StatelessWidget {
             SizedBox(height: 16.h),
             // 标题
             Text(
-              '局域网地址',
+              title,
               style: TextStyle(
                 fontSize: 36.sp,
                 fontWeight: FontWeight.w600,
@@ -87,7 +117,7 @@ class IpAddressDialog extends StatelessWidget {
             SizedBox(height: 16.h),
             // 说明文字
             Text(
-              '当前通过IPv4地址局域网连接到设备。',
+              description,
               style: TextStyle(
                 fontSize: 26.sp,
                 color: appColors?.explainTextColor ?? const Color(0xFF6C737E),
@@ -95,7 +125,7 @@ class IpAddressDialog extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             SizedBox(height: 40.h),
-            // IP地址显示和复制按钮
+            // 地址显示和复制按钮
             Container(
               padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 24.h),
               decoration: BoxDecoration(
@@ -106,14 +136,17 @@ class IpAddressDialog extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    ipAddress,
-                    style: TextStyle(
-                      fontSize: 40.sp,
-                      fontWeight: FontWeight.w600,
-                      color:
-                          appColors?.defaultTextColor ??
-                          const Color(0xFF1F2329),
+                  Flexible(
+                    child: Text(
+                      displayAddress,
+                      style: TextStyle(
+                        fontSize: 40.sp,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            appColors?.defaultTextColor ??
+                            const Color(0xFF1F2329),
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   SizedBox(width: 20.w),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/group_card.dart' as model;
 
@@ -103,33 +102,13 @@ class GroupCardWidget extends StatelessWidget {
 
     return AspectRatio(
       aspectRatio: 16 / 9,
-      child: CachedNetworkImage(
-        imageUrl: group.coverImage,
-        fit: BoxFit.cover,
+      child: Container(
         width: double.infinity,
-        // 设置内存缓存尺寸限制，优化内存占用
-        memCacheWidth: 400,
-        memCacheHeight: 225,
-        placeholder: (context, url) => Container(
-          color: appColors?.cardBackground ?? Colors.grey[200],
-          child: Center(
-            child: SizedBox(
-              width: 48.r,
-              height: 48.r,
-              child: CircularProgressIndicator(
-                strokeWidth: 4,
-                color: appColors?.primaryBlue,
-              ),
-            ),
-          ),
-        ),
-        errorWidget: (context, url, error) => Container(
-          color: appColors?.cardBackground ?? Colors.grey[200],
-          child: Icon(
-            Icons.group,
-            size: 80.r,
-            color: appColors?.secondaryIconColor,
-          ),
+        color: appColors?.cardBackground ?? Colors.grey[200],
+        child: Icon(
+          Icons.group,
+          size: 80.r,
+          color: appColors?.secondaryIconColor,
         ),
       ),
     );
@@ -190,42 +169,19 @@ class GroupCardWidget extends StatelessWidget {
 
     return Row(
       children: [
-        // 创建者头像 - 使用 CachedNetworkImage 优化
+        // 创建者头像
         ClipOval(
           child: SizedBox(
             width: 40.r,
             height: 40.r,
-            child: group.creatorAvatar.isNotEmpty
-                ? CachedNetworkImage(
-                    imageUrl: group.creatorAvatar,
-                    fit: BoxFit.cover,
-                    memCacheWidth: 80,
-                    memCacheHeight: 80,
-                    placeholder: (context, url) => Container(
-                      color: appColors?.cardBackground,
-                      child: Icon(
-                        Icons.person,
-                        size: 24.r,
-                        color: appColors?.secondaryIconColor,
-                      ),
-                    ),
-                    errorWidget: (context, url, error) => Container(
-                      color: appColors?.cardBackground,
-                      child: Icon(
-                        Icons.person,
-                        size: 24.r,
-                        color: appColors?.secondaryIconColor,
-                      ),
-                    ),
-                  )
-                : Container(
-                    color: appColors?.cardBackground,
-                    child: Icon(
-                      Icons.person,
-                      size: 24.r,
-                      color: appColors?.secondaryIconColor,
-                    ),
-                  ),
+            child: Container(
+              color: appColors?.cardBackground,
+              child: Icon(
+                Icons.person,
+                size: 24.r,
+                color: appColors?.secondaryIconColor,
+              ),
+            ),
           ),
         ),
         SizedBox(width: 12.w),

@@ -160,8 +160,32 @@ class RelayStrategy implements ConnectionStrategy {
 
   @override
   Future<bool> verify() async {
-    if (!_isConnected) return false;
-    return await NasBridge.isConnectedToTarget();
+    debugPrint('[RelayStrategy] verify() 开始...');
+
+    if (!_isConnected) {
+      debugPrint('[RelayStrategy] _isConnected=false，返回 false');
+      return false;
+    }
+
+    final libp2pConnected = await NasBridge.isConnectedToTarget();
+    debugPrint('[RelayStrategy] libp2p 连接状态: $libp2pConnected');
+
+    if (!libp2pConnected) {
+      debugPrint('[RelayStrategy] libp2p 连接已断开');
+      return false;
+    }
+
+    final hostHeader = NasBridge.currentNasHttpHost;
+    final verifyResult = await _verifyRelayStream(hostHeader);
+    if (!verifyResult.success) {
+      debugPrint(
+        '[RelayStrategy] verify() 失败: reason=${verifyResult.reason}, detail=${verifyResult.detail}',
+      );
+      return false;
+    }
+
+    debugPrint('[RelayStrategy] verify() 成功');
+    return true;
   }
 
   @override
@@ -191,7 +215,11 @@ class RelayStrategy implements ConnectionStrategy {
       debugPrint('[RelayStrategy] 验证中继流，使用 Host: $hostHeader');
 
       // 显式传入 host 参数，确保使用正确的 Host Header
-      final resp = await _api!.checkSuper(host: hostHeader);
+      // 跳过连接检查，因为这是连接验证请求，此时连接状态还是 connecting
+      final resp = await _api!.checkSuper(
+        host: hostHeader,
+        skipConnectionCheck: true,
+      );
       final m = _api!.jsonOrNull<Map<String, dynamic>>(resp);
       if (resp.statusCode != null &&
           resp.statusCode! >= 200 &&

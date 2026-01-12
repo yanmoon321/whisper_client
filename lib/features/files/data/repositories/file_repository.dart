@@ -381,6 +381,7 @@ class FileRepository {
   /// 刷新目录树
   ///
   /// 从服务器拉取最新的目录树数据并缓存到 NasBridge
+  /// 注意：网络失败时保留现有缓存，不清空数据
   /// 满足需求 3.4
   Future<bool> refreshDirTree({String? username}) async {
     try {
@@ -390,15 +391,40 @@ class FileRepository {
         return false;
       }
 
+      // 检查网络连接状态，无网络时直接返回失败但保留缓存
+      final connectionState = _ref.read(connectionProvider);
+      if (connectionState.status == ConnectionStatus.disconnected) {
+        debugPrint('[FileRepository] 网络未连接，跳过刷新目录树（保留缓存）');
+        return false;
+      }
+
       final api = _ref.read(connectionProvider.notifier).api;
       final resDirs = await api.getDirs(username: user);
+
+      // 检查响应状态码，非 200 时保留缓存
+      if (resDirs.statusCode != 200) {
+        debugPrint(
+          '[FileRepository] 目录树刷新失败: HTTP ${resDirs.statusCode}（保留缓存）',
+        );
+        return false;
+      }
+
       final parsed = api.jsonOrNull<List>(resDirs);
-      final arr = (parsed ?? const <dynamic>[]).cast<Map<String, dynamic>>();
-      await NasBridge.setDirTree(arr);
-      debugPrint('[FileRepository] 目录树刷新成功，目录数量: ${arr.length}');
-      return true;
+
+      // 只有成功获取到数据时才更新缓存
+      if (parsed != null) {
+        final arr = parsed.cast<Map<String, dynamic>>();
+        await NasBridge.setDirTree(arr);
+        debugPrint('[FileRepository] 目录树刷新成功，目录数量: ${arr.length}');
+
+        return true;
+      } else {
+        debugPrint('[FileRepository] 目录树响应数据为空（保留缓存）');
+        return false;
+      }
     } catch (e) {
-      debugPrint('[FileRepository] 目录树刷新失败: $e');
+      // 网络异常时保留现有缓存，不清空数据
+      debugPrint('[FileRepository] 目录树刷新失败: $e（保留缓存）');
       return false;
     }
   }
@@ -416,6 +442,13 @@ class FileRepository {
     final parentIdInt = data['parentid'] as int? ?? 0;
     final parentId = parentIdInt.toString();
 
+    // 获取存储空间 UUID
+    final storageUuid = data['uuid']?.toString();
+
+    // 获取文件 UUID 名称（用于社区附件上传）
+    // 注意：后端返回的字段名是 fileuuidname（无下划线）
+    final fileUuidName = data['fileuuidname']?.toString();
+
     // 获取存储空间名称
     // 如果后端没有返回 storagename，则从路径或根节点名称获取
     String? storageName = data['storagename']?.toString();
@@ -432,13 +465,17 @@ class FileRepository {
     // 构建路径：从根节点到当前节点的完整路径
     final path = _buildNodePath(data);
 
-    return type == 'dir'
+    // 判断是否为文件夹：type == 'dir' 表示文件夹，否则 type 就是 MIME 类型
+    final isDirectory = type == 'dir';
+
+    return isDirectory
         ? FileNode.folder(
             nodeid: nodeid,
             id: id,
             name: name,
             path: path,
             parentId: parentId,
+            storageUuid: storageUuid,
             storageName: storageName,
             modifiedAt: updated,
           )
@@ -448,9 +485,12 @@ class FileRepository {
             name: name,
             path: path,
             parentId: parentId,
+            storageUuid: storageUuid,
             storageName: storageName,
+            fileUuidName: fileUuidName, // 文件 UUID 名称（用于社区附件上传）
             sizeBytes: size,
             modifiedAt: updated,
+            fileType: type, // type 字段就是 MIME 类型
           );
   }
 

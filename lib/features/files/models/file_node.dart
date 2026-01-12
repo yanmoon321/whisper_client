@@ -26,16 +26,22 @@ class FileNode {
   final bool isDirectory;
   final String? parentId;
 
+  /// 存储空间 UUID
+  final String? storageUuid;
+
   /// 存储空间名称
   final String? storageName;
+
+  /// 文件 UUID 名称（用于社区附件上传）
+  final String? fileUuidName;
 
   /// 字节大小（文件夹可为 null 或 0）
   final int? sizeBytes;
   final DateTime? createdAt;
   final DateTime? modifiedAt;
 
-  /// 例如 "image/jpeg"、"application/pdf" 等
-  final String? mimeType;
+  /// 文件 MIME 类型，例如 "image/jpeg"、"application/pdf" 等
+  final String? fileType;
 
   /// 文件扩展名（不含点），例如 "jpg"、"mp4"、"pdf"
   final String? extension;
@@ -53,11 +59,13 @@ class FileNode {
     required this.path,
     required this.isDirectory,
     this.parentId,
+    this.storageUuid,
     this.storageName,
+    this.fileUuidName,
     this.sizeBytes,
     this.createdAt,
     this.modifiedAt,
-    this.mimeType,
+    this.fileType,
     this.extension,
     required this.type,
     this.documentKind,
@@ -70,6 +78,7 @@ class FileNode {
     required String path,
     int? nodeid,
     String? parentId,
+    String? storageUuid,
     String? storageName,
     DateTime? createdAt,
     DateTime? modifiedAt,
@@ -81,11 +90,12 @@ class FileNode {
       path: path,
       isDirectory: true,
       parentId: parentId,
+      storageUuid: storageUuid,
       storageName: storageName,
       sizeBytes: null,
       createdAt: createdAt,
       modifiedAt: modifiedAt,
-      mimeType: null,
+      fileType: null,
       extension: null,
       type: FileType.folder,
       documentKind: null,
@@ -99,14 +109,16 @@ class FileNode {
     required String path,
     int? nodeid,
     String? parentId,
+    String? storageUuid,
     String? storageName,
+    String? fileUuidName,
     int? sizeBytes,
     DateTime? createdAt,
     DateTime? modifiedAt,
-    String? mimeType,
+    String? fileType,
   }) {
     final ext = _extensionFromName(name);
-    final classification = _classify(mimeType: mimeType, extension: ext);
+    final classification = _classify(mimeType: fileType, extension: ext);
     return FileNode(
       nodeid: nodeid ?? int.tryParse(id) ?? 0,
       id: id,
@@ -114,11 +126,13 @@ class FileNode {
       path: path,
       isDirectory: false,
       parentId: parentId,
+      storageUuid: storageUuid,
       storageName: storageName,
+      fileUuidName: fileUuidName,
       sizeBytes: sizeBytes,
       createdAt: createdAt,
       modifiedAt: modifiedAt,
-      mimeType: mimeType,
+      fileType: fileType,
       extension: ext,
       type: classification.type,
       documentKind: classification.documentKind,
@@ -132,11 +146,13 @@ class FileNode {
     String? path,
     bool? isDirectory,
     String? parentId,
+    String? storageUuid,
     String? storageName,
+    String? fileUuidName,
     int? sizeBytes,
     DateTime? createdAt,
     DateTime? modifiedAt,
-    String? mimeType,
+    String? fileType,
     String? extension,
     FileType? type,
     DocumentKind? documentKind,
@@ -148,11 +164,13 @@ class FileNode {
       path: path ?? this.path,
       isDirectory: isDirectory ?? this.isDirectory,
       parentId: parentId ?? this.parentId,
+      storageUuid: storageUuid ?? this.storageUuid,
       storageName: storageName ?? this.storageName,
+      fileUuidName: fileUuidName ?? this.fileUuidName,
       sizeBytes: sizeBytes ?? this.sizeBytes,
       createdAt: createdAt ?? this.createdAt,
       modifiedAt: modifiedAt ?? this.modifiedAt,
-      mimeType: mimeType ?? this.mimeType,
+      fileType: fileType ?? this.fileType,
       extension: extension ?? this.extension,
       type: type ?? this.type,
       documentKind: documentKind ?? this.documentKind,
@@ -167,11 +185,13 @@ class FileNode {
       'path': path,
       'isDirectory': isDirectory,
       'parentId': parentId,
+      'storage_uuid': storageUuid,
       'storageName': storageName,
+      'file_uuid_name': fileUuidName,
       'sizeBytes': sizeBytes,
       'createdAt': createdAt?.toIso8601String(),
       'modifiedAt': modifiedAt?.toIso8601String(),
-      'mimeType': mimeType,
+      'file_type': fileType,
       'extension': extension,
       'type': type.name,
       'documentKind': documentKind?.name,
@@ -192,7 +212,9 @@ class FileNode {
       path: json['path'] as String,
       isDirectory: json['isDirectory'] as bool,
       parentId: json['parentId'] as String?,
+      storageUuid: json['storage_uuid'] as String?,
       storageName: json['storageName'] as String?,
+      fileUuidName: json['file_uuid_name'] as String?,
       sizeBytes: json['sizeBytes'] as int?,
       createdAt: (json['createdAt'] as String?) != null
           ? DateTime.parse(json['createdAt'] as String)
@@ -200,7 +222,7 @@ class FileNode {
       modifiedAt: (json['modifiedAt'] as String?) != null
           ? DateTime.parse(json['modifiedAt'] as String)
           : null,
-      mimeType: json['mimeType'] as String?,
+      fileType: json['file_type'] as String?,
       extension: json['extension'] as String?,
       type: _fileTypeFromName(typeName),
       documentKind: _docKindFromName(docKindName),

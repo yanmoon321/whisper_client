@@ -65,7 +65,7 @@ class FileDetailSheet extends StatelessWidget {
             _detailRow('大小', _formatBytes(node.sizeBytes)),
             _detailRow('修改时间', _formatDateTime(node.modifiedAt)),
             _detailRow('创建时间', _formatDateTime(node.createdAt)),
-            _detailRow('MIME', node.mimeType ?? '—'),
+            _detailRow('MIME', node.fileType ?? '—'),
             _detailRow('扩展名', node.extension ?? '—'),
             _detailRow('路径', node.path),
             SizedBox(height: 8.h),

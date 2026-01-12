@@ -230,10 +230,117 @@ class MediaService {
     return entities.map(_mapAssetEntityToMediaAsset).toList();
   }
 
+  // 缓存所有媒体（图片+视频）的相册路径
+  AssetPathEntity? _cachedCommonPath;
+
+  /// 获取所有媒体资源（图片+视频混合，分页加载）
+  ///
+  /// [page] 页码（从0开始）
+  /// [pageSize] 每页数量，默认50
+  /// 返回媒体资源列表（图片和视频混合）
+  Future<List<MediaAsset>> getAllCommonAssets({
+    int page = 0,
+    int pageSize = 50,
+  }) async {
+    // 使用缓存的路径或重新获取
+    if (_cachedCommonPath == null) {
+      // 按创建时间降序排列
+      final FilterOptionGroup filterOption = FilterOptionGroup(
+        imageOption: const FilterOption(
+          sizeConstraint: SizeConstraint(ignoreSize: true),
+        ),
+        videoOption: const FilterOption(
+          sizeConstraint: SizeConstraint(ignoreSize: true),
+        ),
+        orders: [
+          const OrderOption(type: OrderOptionType.createDate, asc: false),
+        ],
+      );
+
+      final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+        type: RequestType.common, // 获取图片和视频
+        hasAll: true,
+        filterOption: filterOption,
+      );
+
+      // 找到 "全部" 相册
+      for (final path in paths) {
+        if (path.isAll) {
+          _cachedCommonPath = path;
+          break;
+        }
+      }
+
+      if (_cachedCommonPath == null && paths.isNotEmpty) {
+        _cachedCommonPath = paths.first;
+      }
+    }
+
+    if (_cachedCommonPath == null) {
+      return [];
+    }
+
+    final int start = page * pageSize;
+    final int count = await _cachedCommonPath!.assetCountAsync;
+    final int end = (start + pageSize).clamp(0, count);
+
+    if (start >= count) {
+      return [];
+    }
+
+    final List<AssetEntity> entities = await _cachedCommonPath!
+        .getAssetListRange(start: start, end: end);
+
+    return entities.map(_mapAssetEntityToMediaAsset).toList();
+  }
+
+  /// 获取所有相册列表（图片+视频混合）
+  Future<List<Album>> getAlbumsCommon() async {
+    final FilterOptionGroup filterOption = FilterOptionGroup(
+      imageOption: const FilterOption(
+        sizeConstraint: SizeConstraint(ignoreSize: true),
+      ),
+      videoOption: const FilterOption(
+        sizeConstraint: SizeConstraint(ignoreSize: true),
+      ),
+      orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+    );
+
+    final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+      type: RequestType.common,
+      hasAll: true,
+      filterOption: filterOption,
+    );
+
+    // 并行获取所有相册的详情
+    final futures = paths.map((path) async {
+      final int count = await path.assetCountAsync;
+      MediaAsset? coverAsset;
+
+      if (count > 0) {
+        final coverEntities = await path.getAssetListRange(start: 0, end: 1);
+        if (coverEntities.isNotEmpty) {
+          coverAsset = _mapAssetEntityToMediaAsset(coverEntities.first);
+        }
+      }
+
+      return Album(
+        id: path.id,
+        name: path.name,
+        assetCount: count,
+        coverAsset: coverAsset,
+        entity: path,
+      );
+    });
+
+    return Future.wait(futures);
+  }
+
   /// 清除缓存（切换相册时调用）
   void clearCache() {
     _cachedAllPath = null;
     _cachedType = null;
+    _cachedCommonPath = null;
   }
 
   /// 获取媒体资源总数

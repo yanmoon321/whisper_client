@@ -17,6 +17,7 @@ class TransferTask {
   final int fileSize;
   final DateTime createdAt;
   final String storageName;
+  final String? mimeType; // 文件 MIME 类型，如 "image/jpeg"
 
   // Mutable state (in a real app, maybe use copyWith for immutability in Riverpod)
   TransferStatus status;
@@ -35,6 +36,7 @@ class TransferTask {
     required this.fileSize,
     required this.createdAt,
     required this.storageName,
+    this.mimeType,
     this.status = TransferStatus.pending,
     this.progress = 0.0,
     this.speed = '0 KB/s',
@@ -61,6 +63,7 @@ class TransferTask {
       fileSize: fileSize,
       createdAt: createdAt,
       storageName: storageName,
+      mimeType: mimeType,
       status: status ?? this.status,
       progress: progress ?? this.progress,
       speed: speed ?? this.speed,

@@ -17,11 +17,15 @@ class DateGroupHeader extends StatelessWidget {
   /// 全选按钮点击回调
   final VoidCallback onSelectAll;
 
+  /// 是否显示全选按钮
+  final bool showSelectAll;
+
   const DateGroupHeader({
     super.key,
     required this.date,
     required this.isAllSelected,
     required this.onSelectAll,
+    this.showSelectAll = true,
   });
 
   @override
@@ -47,28 +51,29 @@ class DateGroupHeader extends StatelessWidget {
             ),
           ),
           // 全选按钮（圆形选中按钮）
-          GestureDetector(
-            onTap: onSelectAll,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
-              child: Container(
-                width: 28.r,
-                height: 28.r,
-                decoration: BoxDecoration(
-                  color: isAllSelected ? primaryBlue : cardBg,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isAllSelected ? primaryBlue : borderColor,
-                    width: 1,
+          if (showSelectAll)
+            GestureDetector(
+              onTap: onSelectAll,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                child: Container(
+                  width: 28.r,
+                  height: 28.r,
+                  decoration: BoxDecoration(
+                    color: isAllSelected ? primaryBlue : cardBg,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isAllSelected ? primaryBlue : borderColor,
+                      width: 1,
+                    ),
                   ),
+                  child: isAllSelected
+                      ? Icon(Icons.check, size: 18.r, color: cardBg)
+                      : null,
                 ),
-                child: isAllSelected
-                    ? Icon(Icons.check, size: 18.r, color: cardBg)
-                    : null,
               ),
             ),
-          ),
         ],
       ),
     );

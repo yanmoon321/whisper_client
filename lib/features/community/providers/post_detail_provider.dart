@@ -1,10 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/image/attachments_lru_cache.dart';
+import '../../../core/services/nas/nas_bridge.dart';
 import '../data/repositories/community_repository.dart';
 import '../models/comment.dart';
 import '../models/post.dart';
-import '../models/post_attachment.dart';
 import 'community_provider.dart';
 import 'post_detail_state.dart';
 
@@ -24,8 +26,12 @@ final postDetailProvider =
 class PostDetailNotifier extends Notifier<PostDetailState> {
   late CommunityRepository _repository;
   String? _currentPostId;
-  final Map<String, List<PostAttachment>> _attachmentsCache = {};
-  static const int _maxAttachmentCacheEntries = 50;
+
+  /// 附件缓存（LRU 策略）
+  /// 满足需求 11.1, 11.2, 11.3, 11.4
+  final AttachmentsLruCache _attachmentsCache = AttachmentsLruCache(
+    maxEntries: 50,
+  );
 
   @override
   PostDetailState build() {
@@ -42,7 +48,11 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
       return; // 已经加载过该帖子
     }
     _currentPostId = post.id;
-    final cachedAttachments = _attachmentsCache[post.id];
+
+    // 使用 LRU 缓存获取附件（会更新访问顺序）
+    final cachedAttachments = _attachmentsCache.get(post.id);
+    final hasCachedAttachments =
+        cachedAttachments != null && cachedAttachments.isNotEmpty;
 
     // 直接使用传入的 Post 对象
     state = state.copyWith(
@@ -51,14 +61,18 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
       comments: const [],
       likedCommentIds: const <String>{},
       currentMediaIndex: 0,
-      isLoading: cachedAttachments == null || cachedAttachments.isEmpty,
+      isLoading: !hasCachedAttachments,
       likeCount: post.likes,
       downloadCount: post.views,
       clearError: true,
     );
 
-    // 只加载附件和评论
-    await _loadAttachmentsAndComments();
+    // 如果缓存命中，只加载评论；否则加载附件和评论
+    if (hasCachedAttachments) {
+      await loadComments();
+    } else {
+      await _loadAttachmentsAndComments();
+    }
   }
 
   /// 设置当前帖子ID并加载数据（兼容旧逻辑）
@@ -86,10 +100,8 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
         postId: _currentPostId!,
       );
 
-      if (_attachmentsCache.length >= _maxAttachmentCacheEntries) {
-        _attachmentsCache.remove(_attachmentsCache.keys.first);
-      }
-      _attachmentsCache[_currentPostId!] = attachments;
+      // 使用 LRU 缓存存储附件（自动处理淘汰）
+      _attachmentsCache.put(_currentPostId!, attachments);
       state = state.copyWith(attachments: attachments, isLoading: false);
 
       // 加载评论
@@ -250,12 +262,24 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
     state = state.copyWith(isSendingComment: true, clearError: true);
 
     try {
-      // 获取当前用户名（这里需要从 AuthProvider 获取）
-      // 暂时使用占位符
-      const username = 'current_user';
+      // 从 AuthProvider 获取当前用户名
+      final authState = ref.read(authProvider);
+      final username = authState.username;
+      if (username == null || username.isEmpty) {
+        state = state.copyWith(isSendingComment: false, error: '用户未登录');
+        return false;
+      }
+
+      // 从 NasBridge 获取 App PeerID
+      final peerId = NasBridge.appPeerId;
+      if (peerId == null || peerId.isEmpty) {
+        state = state.copyWith(isSendingComment: false, error: '无法获取 PeerID');
+        return false;
+      }
 
       final commentId = await _repository.createComment(
         postId: _currentPostId!,
+        peerId: peerId,
         username: username,
         content: content.trim(),
       );
@@ -373,6 +397,11 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
   void clearError() {
     state = state.copyWith(clearError: true);
   }
+
+  /// 获取附件缓存统计数据（用于调试）
+  /// 满足需求 11.4
+  AttachmentsCacheStatistics get attachmentsCacheStatistics =>
+      _attachmentsCache.statistics;
 
   /// 重置状态
   void reset() {

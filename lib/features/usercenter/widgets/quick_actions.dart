@@ -10,26 +10,41 @@ import '../models/quick_action_item.dart';
 /// 点击操作项会调用其 [QuickActionItem.onTap] 回调。
 ///
 /// Requirements: 3.1, 3.2, 3.3
-class QuickActions extends StatefulWidget {
-  /// 要显示的快捷操作项列表
+class QuickActions extends StatelessWidget {
   final List<QuickActionItem> actions;
 
   const QuickActions({super.key, required this.actions});
 
   @override
-  State<QuickActions> createState() => _QuickActionsState();
+  Widget build(BuildContext context) {
+    final appColors = AppColors.of(context);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceAround,
+      children: actions
+          .map((item) => _QuickActionItem(item: item, appColors: appColors))
+          .toList(),
+    );
+  }
 }
 
-class _QuickActionsState extends State<QuickActions> {
-  /// 防抖标记，防止重复点击
+class _QuickActionItem extends StatefulWidget {
+  final QuickActionItem item;
+  final AppColors? appColors;
+
+  const _QuickActionItem({required this.item, required this.appColors});
+
+  @override
+  State<_QuickActionItem> createState() => _QuickActionItemState();
+}
+
+class _QuickActionItemState extends State<_QuickActionItem> {
   bool _isNavigating = false;
 
-  /// 带防抖的点击处理
-  void _handleTap(VoidCallback? onTap) {
-    if (_isNavigating || onTap == null) return;
+  void _handleTap() {
+    if (_isNavigating) return;
     _isNavigating = true;
-    onTap();
-    // 500ms 后重置，允许下次点击
+    widget.item.onTap();
     Future.delayed(const Duration(milliseconds: 500), () {
       if (mounted) {
         _isNavigating = false;
@@ -39,28 +54,23 @@ class _QuickActionsState extends State<QuickActions> {
 
   @override
   Widget build(BuildContext context) {
-    final appColors = AppColors.of(context);
+    final appColors = widget.appColors;
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: widget.actions.map((item) {
-        return GestureDetector(
-          onTap: () => _handleTap(item.onTap),
-          child: Column(
-            children: [
-              SvgPicture.asset(item.svgPath, width: 80.w, height: 80.w),
-              SizedBox(height: 12.h),
-              Text(
-                item.label,
-                style: TextStyle(
-                  fontSize: 24.sp,
-                  color: appColors?.explainTextColor ?? const Color(0xFF6C737E),
-                ),
-              ),
-            ],
+    return GestureDetector(
+      onTap: _handleTap,
+      child: Column(
+        children: [
+          SvgPicture.asset(widget.item.svgPath, width: 80.w, height: 80.w),
+          SizedBox(height: 12.h),
+          Text(
+            widget.item.label,
+            style: TextStyle(
+              fontSize: 24.sp,
+              color: appColors?.explainTextColor ?? const Color(0xFF6C737E),
+            ),
           ),
-        );
-      }).toList(),
+        ],
+      ),
     );
   }
 }

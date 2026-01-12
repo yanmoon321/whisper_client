@@ -214,10 +214,9 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage> {
       '[LocalFilePicker] 上传 ${selectedFiles.length} 个文件到 ${widget.uploadPath}',
     );
 
-    // 使用 FileUploadHelper 上传文件
     final currentUsername = ref.read(authProvider).username ?? '';
-    await FileUploadHelper.uploadLocalFiles(
-      context: context,
+
+    FileUploadHelper.uploadLocalFiles(
       ref: ref,
       files: selectedFiles,
       currentPath: widget.uploadPath,
@@ -227,10 +226,8 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage> {
       parentId: widget.parentId,
     );
 
-    // 清空选择
     ref.read(localFilePickerProvider.notifier).clearSelection();
 
-    // 返回上一页
     if (context.mounted) {
       context.pop();
     }

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:nsd/nsd.dart' as nsd_service;
+import '../../services/nas/nas_api.dart';
 import 'connection_strategy.dart';
 import 'network_context.dart';
 
@@ -17,6 +18,9 @@ class LanStrategy implements ConnectionStrategy {
 
   /// 当前连接的 BaseUrl（用于验证）
   String? _currentBaseUrl;
+
+  /// API 客户端（用于 HTTP 验证）
+  Api? _api;
 
   /// mDNS 发现实例
   nsd_service.Discovery? _discovery;
@@ -31,8 +35,12 @@ class LanStrategy implements ConnectionStrategy {
   // mDNS 服务类型
   static const _serviceType = '_http._tcp';
 
-  LanStrategy({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+  LanStrategy({FlutterSecureStorage? storage, Api? api})
+    : _storage = storage ?? const FlutterSecureStorage(),
+      _api = api;
+
+  /// 设置 API 客户端（延迟注入）
+  set api(Api? value) => _api = value;
 
   @override
   String get name => 'LAN';
@@ -80,11 +88,60 @@ class LanStrategy implements ConnectionStrategy {
 
   @override
   Future<bool> verify() async {
-    if (_currentBaseUrl == null) return false;
+    debugPrint('[LanStrategy] verify() 开始...');
+
+    if (_currentBaseUrl == null) {
+      debugPrint('[LanStrategy] _currentBaseUrl 为空，返回 false');
+      return false;
+    }
 
     try {
       final uri = Uri.parse(_currentBaseUrl!);
-      return await _ping(uri.host, uri.port);
+
+      // 1. 先做 TCP ping 快速检查
+      final tcpOk = await _ping(uri.host, uri.port);
+      if (!tcpOk) {
+        debugPrint('[LanStrategy] TCP ping 失败');
+        return false;
+      }
+
+      // 2. 如果有 API 客户端，做 HTTP 验证确保 NAS 服务正常
+      if (_api != null) {
+        try {
+          final hostHeader = '${uri.host}:${uri.port}';
+          debugPrint('[LanStrategy] 发送 HTTP 验证请求，Host: $hostHeader');
+
+          final resp = await _api!
+              .checkSuper(host: hostHeader, skipConnectionCheck: true)
+              .timeout(
+                const Duration(seconds: 5),
+                onTimeout: () {
+                  debugPrint('[LanStrategy] HTTP 验证超时');
+                  throw TimeoutException('HTTP 验证超时');
+                },
+              );
+
+          debugPrint('[LanStrategy] HTTP 验证响应状态码: ${resp.statusCode}');
+
+          // 检查响应是否正常
+          if (resp.statusCode != null &&
+              resp.statusCode! >= 200 &&
+              resp.statusCode! < 500) {
+            debugPrint('[LanStrategy] 验证成功');
+            return true;
+          }
+
+          debugPrint('[LanStrategy] HTTP 验证失败，状态码: ${resp.statusCode}');
+          return false;
+        } catch (e) {
+          debugPrint('[LanStrategy] HTTP 验证异常: $e');
+          return false;
+        }
+      }
+
+      // 没有 API 客户端时，仅依赖 TCP ping 结果
+      debugPrint('[LanStrategy] 没有 API 实例，仅依赖 TCP ping 结果');
+      return true;
     } catch (e) {
       debugPrint('[LanStrategy] 验证失败: $e');
       return false;

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/services/nas/nas_api.dart';
@@ -70,13 +72,20 @@ class CommentListResponse {
 class CreateAttachmentResponse {
   final bool success;
   final String message;
-  final List<int> ids;
+
+  /// 附件 ID 列表（文件类型）
+  final List<int> attachIds;
+
+  /// 轮播图 ID 列表（图片/视频类型）
+  final List<int> carouselIds;
+
   final String tempPostId;
 
   const CreateAttachmentResponse({
     required this.success,
     required this.message,
-    required this.ids,
+    required this.attachIds,
+    required this.carouselIds,
     required this.tempPostId,
   });
 
@@ -84,9 +93,28 @@ class CreateAttachmentResponse {
     return CreateAttachmentResponse(
       success: json['success'] == true,
       message: json['message']?.toString() ?? '',
-      ids:
-          (json['ids'] as List<dynamic>?)
-              ?.map((e) => e is int ? e : int.tryParse(e.toString()) ?? 0)
+      attachIds:
+          (json['attach_ids'] as List<dynamic>?)
+              ?.map(
+                (e) => e is int
+                    ? e
+                    : int.tryParse(
+                            e.toString().replaceAll(RegExp(r'[^0-9]'), ''),
+                          ) ??
+                          0,
+              )
+              .toList() ??
+          [],
+      carouselIds:
+          (json['carousel_ids'] as List<dynamic>?)
+              ?.map(
+                (e) => e is int
+                    ? e
+                    : int.tryParse(
+                            e.toString().replaceAll(RegExp(r'[^0-9]'), ''),
+                          ) ??
+                          0,
+              )
               .toList() ??
           [],
       tempPostId: json['temp_post_id']?.toString() ?? '',
@@ -94,20 +122,132 @@ class CreateAttachmentResponse {
   }
 }
 
+/// 附件来源类型
+enum AttachmentSource {
+  /// 本地文件（手机上传）
+  local,
+
+  /// NAS 文件
+  nas;
+
+  String toJson() => name;
+
+  static AttachmentSource fromString(String? value) {
+    switch (value?.toLowerCase()) {
+      case 'local':
+        return AttachmentSource.local;
+      case 'nas':
+        return AttachmentSource.nas;
+      default:
+        return AttachmentSource.nas;
+    }
+  }
+}
+
+/// 附件用途类型
+enum AttachmentUsage {
+  /// 轮播图（图片/视频）
+  carousel,
+
+  /// 附件（文件）
+  attach;
+
+  String toJson() => name;
+
+  static AttachmentUsage fromString(String? value) {
+    switch (value?.toLowerCase()) {
+      case 'carousel':
+        return AttachmentUsage.carousel;
+      case 'attach':
+        return AttachmentUsage.attach;
+      default:
+        return AttachmentUsage.attach;
+    }
+  }
+}
+
 /// 附件信息（用于创建附件请求）
 class AttachmentInfo {
-  final String path;
+  /// 附件来源：local（手机上传）或 nas（NAS 文件）
+  final AttachmentSource source;
+
+  /// 附件用途：carousel（轮播图）或 attach（附件）
+  final AttachmentUsage usage;
+
+  /// 文件 UUID 名称
+  /// - local 来源：由 uploadTempAttachment 接口返回
+  /// - nas 来源：由后端 getDirs 接口返回
+  final String fileUuidName;
+
+  /// 文件名
   final String fileName;
+
+  /// 文件 MIME 类型
   final String fileType;
 
+  /// 文件路径（仅 nas 来源需要）
+  final String? path;
+
   const AttachmentInfo({
-    required this.path,
+    required this.source,
+    required this.usage,
+    required this.fileUuidName,
     required this.fileName,
     required this.fileType,
+    this.path,
   });
 
+  /// 创建本地文件附件信息
+  factory AttachmentInfo.local({
+    required AttachmentUsage usage,
+    required String fileUuidName,
+    required String fileName,
+    required String fileType,
+  }) {
+    return AttachmentInfo(
+      source: AttachmentSource.local,
+      usage: usage,
+      fileUuidName: fileUuidName,
+      fileName: fileName,
+      fileType: fileType,
+    );
+  }
+
+  /// 创建 NAS 文件附件信息
+  factory AttachmentInfo.nas({
+    required AttachmentUsage usage,
+    required String fileUuidName,
+    required String fileName,
+    required String fileType,
+    required String path,
+  }) {
+    return AttachmentInfo(
+      source: AttachmentSource.nas,
+      usage: usage,
+      fileUuidName: fileUuidName,
+      fileName: fileName,
+      fileType: fileType,
+      path: path,
+    );
+  }
+
   Map<String, dynamic> toJson() {
-    return {'path': path, 'file_name': fileName, 'file_type': fileType};
+    final json = <String, dynamic>{
+      'source': source.toJson(),
+      'usage': usage.toJson(),
+      'file_uuid_name': fileUuidName,
+      'file_name': fileName,
+      'file_type': fileType,
+    };
+    if (source == AttachmentSource.nas && path != null) {
+      json['path'] = path;
+    }
+    return json;
+  }
+
+  @override
+  String toString() {
+    return toJson().toString();
   }
 }
 
@@ -116,6 +256,61 @@ class CommunityRepository {
   final Api _api;
 
   CommunityRepository(this._api);
+
+  /// 上传临时附件（从移动端设备上传）
+  ///
+  /// [fileBytes] 文件字节数据
+  /// [fileName] 文件名
+  ///
+  /// 返回上传结果，包含 file_uuid_name
+  Future<({bool success, String message, String? fileUuidName})>
+  uploadTempAttachment({
+    required List<int> fileBytes,
+    required String fileName,
+    String? host,
+  }) async {
+    debugPrint('[CommunityRepository] uploadTempAttachment 请求参数:');
+    debugPrint('  fileName: $fileName');
+    debugPrint('  fileBytes.length: ${fileBytes.length}');
+
+    try {
+      final response = await _api.uploadTempAttachment(
+        fileBytes: fileBytes,
+        fileName: fileName,
+        host: host,
+      );
+
+      var data = response.data;
+      debugPrint('[CommunityRepository] uploadTempAttachment 响应: $data');
+      debugPrint('  响应类型: ${data.runtimeType}');
+
+      // 如果响应是字符串，尝试解析为 JSON
+      if (data is String) {
+        try {
+          data = jsonDecode(data);
+          debugPrint('  解析字符串为 JSON: $data');
+        } catch (e) {
+          debugPrint('  JSON 解析失败: $e');
+          return (success: false, message: '响应格式错误: $data', fileUuidName: null);
+        }
+      }
+
+      if (data is Map<String, dynamic>) {
+        final success = data['success'] == true;
+        final message = data['message']?.toString() ?? '';
+        final fileUuidName = data['file_uuid_name']?.toString();
+
+        debugPrint('  解析结果: success=$success, fileUuidName=$fileUuidName');
+
+        return (success: success, message: message, fileUuidName: fileUuidName);
+      }
+
+      return (success: false, message: '响应格式错误', fileUuidName: null);
+    } catch (e) {
+      debugPrint('[CommunityRepository] uploadTempAttachment 异常: $e');
+      return (success: false, message: '上传失败: $e', fileUuidName: null);
+    }
+  }
 
   /// 获取帖子列表
   ///
@@ -128,6 +323,9 @@ class CommunityRepository {
     String? postUsername,
     String? host,
   }) async {
+    debugPrint(
+      '[CommunityRepository] getPosts 请求: count=$count, from=$from, postUsername=$postUsername',
+    );
     try {
       final response = await _api.getPosts(
         count: count,
@@ -137,6 +335,8 @@ class CommunityRepository {
       );
 
       final data = response.data;
+      debugPrint('[CommunityRepository] getPosts 响应类型: ${data.runtimeType}');
+
       if (data is Map<String, dynamic>) {
         return PostListResponse.fromJson(data);
       }
@@ -147,6 +347,7 @@ class CommunityRepository {
         total: 0,
       );
     } catch (e) {
+      debugPrint('[CommunityRepository] getPosts 异常: $e');
       return PostListResponse(
         success: false,
         message: '获取帖子列表失败: $e',
@@ -159,10 +360,12 @@ class CommunityRepository {
   /// 获取帖子附件
   ///
   /// [postId] 帖子ID
+  /// 返回合并后的附件列表（轮播图 + 附件）
   Future<List<PostAttachment>> getPostAttachments({
     required String postId,
     String? host,
   }) async {
+    debugPrint('[CommunityRepository] getPostAttachments 请求: postId=$postId');
     try {
       final response = await _api.getPostAttachments(
         postId: postId,
@@ -170,15 +373,62 @@ class CommunityRepository {
       );
 
       final data = response.data;
+      debugPrint('[CommunityRepository] getPostAttachments 响应: $data');
+
       if (data is Map<String, dynamic> && data['success'] == true) {
+        final result = <PostAttachment>[];
+
+        // 解析轮播图列表（图片/视频）
+        final carousels = data['post_carousels'] as List<dynamic>?;
+        debugPrint('[CommunityRepository] post_carousels: $carousels');
+        if (carousels != null) {
+          for (final e in carousels) {
+            if (e is Map<String, dynamic>) {
+              debugPrint('[CommunityRepository] 解析 carousel: $e');
+              final attachment = PostAttachment.fromJson({
+                ...e,
+                'usage': 'carousel', // 标记为轮播图
+              });
+              debugPrint(
+                '[CommunityRepository] 解析结果: path=${attachment.path}, '
+                'fileUuidName=${attachment.fileUuidName}, '
+                'fileName=${attachment.fileName}, '
+                'fullPath=${attachment.fullPath}',
+              );
+              result.add(attachment);
+            }
+          }
+        }
+
+        // 解析附件列表（文件）
         final attachments = data['post_attachments'] as List<dynamic>?;
-        return attachments
-                ?.map((e) => PostAttachment.fromJson(e as Map<String, dynamic>))
-                .toList() ??
-            [];
+        debugPrint('[CommunityRepository] post_attachments: $attachments');
+        if (attachments != null) {
+          for (final e in attachments) {
+            if (e is Map<String, dynamic>) {
+              debugPrint('[CommunityRepository] 解析 attachment: $e');
+              final attachment = PostAttachment.fromJson({
+                ...e,
+                'usage': 'attach', // 标记为附件
+              });
+              debugPrint(
+                '[CommunityRepository] 解析结果: path=${attachment.path}, '
+                'fileUuidName=${attachment.fileUuidName}, '
+                'fileName=${attachment.fileName}, '
+                'fullPath=${attachment.fullPath}',
+              );
+              result.add(attachment);
+            }
+          }
+        }
+
+        debugPrint('[CommunityRepository] 总共解析 ${result.length} 个附件');
+        return result;
       }
+      debugPrint('[CommunityRepository] getPostAttachments 响应失败或格式错误');
       return [];
     } catch (e) {
+      debugPrint('[CommunityRepository] getPostAttachments 异常: $e');
       return [];
     }
   }
@@ -224,12 +474,10 @@ class CommunityRepository {
 
   /// 创建附件信息
   ///
-  /// [storageUuid] 存储空间 UUID（必须）
   /// [username] 用户名称（必须）
   /// [attachments] 附件信息列表
   /// [tempPostId] 可选，第二次及以后调用时传入之前返回的temp_post_id
   Future<CreateAttachmentResponse> createAttachment({
-    required String storageUuid,
     required String username,
     required List<AttachmentInfo> attachments,
     String? tempPostId,
@@ -237,14 +485,12 @@ class CommunityRepository {
   }) async {
     // 输出请求参数
     debugPrint('[CommunityRepository] createAttachment 请求参数:');
-    debugPrint('  storage_uuid: $storageUuid');
     debugPrint('  username: $username');
     debugPrint('  attachments: ${attachments.map((e) => e.toJson()).toList()}');
     debugPrint('  temp_post_id: $tempPostId');
 
     try {
       final response = await _api.createAttachment(
-        storageUuid: storageUuid,
         username: username,
         attachments: attachments.map((e) => e.toJson()).toList(),
         tempPostId: tempPostId,
@@ -253,14 +499,18 @@ class CommunityRepository {
 
       final data = response.data;
 
-      // 输出响应结果
+      // 输出响应结果（详细）
       debugPrint('[CommunityRepository] createAttachment 响应结果:');
+      debugPrint('  response.statusCode: ${response.statusCode}');
+      debugPrint('  response.statusMessage: ${response.statusMessage}');
+      debugPrint('  response.headers: ${response.headers}');
+      debugPrint('  response.data 类型: ${data.runtimeType}');
       debugPrint('  response.data: $data');
 
       if (data is Map<String, dynamic>) {
         final result = CreateAttachmentResponse.fromJson(data);
         debugPrint(
-          '  解析结果: success=${result.success}, tempPostId=${result.tempPostId}, ids=${result.ids}',
+          '  解析结果: success=${result.success}, tempPostId=${result.tempPostId}, attachIds=${result.attachIds}, carouselIds=${result.carouselIds}',
         );
         return result;
       }
@@ -268,7 +518,8 @@ class CommunityRepository {
       return const CreateAttachmentResponse(
         success: false,
         message: '响应格式错误',
-        ids: [],
+        attachIds: [],
+        carouselIds: [],
         tempPostId: '',
       );
     } catch (e) {
@@ -276,7 +527,8 @@ class CommunityRepository {
       return CreateAttachmentResponse(
         success: false,
         message: '创建附件失败: $e',
-        ids: const [],
+        attachIds: const [],
+        carouselIds: const [],
         tempPostId: '',
       );
     }
@@ -296,7 +548,8 @@ class CommunityRepository {
   /// [attachmentCost] 下载附件所需点数（可选）
   /// [postPosition] 发布位置（可选）
   /// [tagIds] 标签ID列表（可选）
-  /// [attachmentIds] 附件ID列表（可选，来自 createAttachment 返回的 ids）
+  /// [attachmentIds] 附件ID列表（可选，来自 createAttachment 返回的 attach_ids）
+  /// [carouselIds] 轮播图ID列表（可选，来自 createAttachment 返回的 carousel_ids）
   /// [tempPostId] 临时帖子ID（可选，来自 createAttachment 返回的 temp_post_id）
   /// 返回新创建的帖子ID，失败返回null
   Future<String?> createPost({
@@ -313,6 +566,7 @@ class CommunityRepository {
     String? postPosition,
     List<int>? tagIds,
     List<int>? attachmentIds,
+    List<int>? carouselIds,
     String? tempPostId,
     String? host,
   }) async {
@@ -331,6 +585,7 @@ class CommunityRepository {
     debugPrint('  post_position: $postPosition');
     debugPrint('  tag_ids: $tagIds');
     debugPrint('  attachment_ids: $attachmentIds');
+    debugPrint('  carousel_ids: $carouselIds');
     debugPrint('  temp_post_id: $tempPostId');
 
     try {
@@ -348,6 +603,7 @@ class CommunityRepository {
         postPosition: postPosition,
         tagIds: tagIds,
         attachmentIds: attachmentIds,
+        carouselIds: carouselIds,
         tempPostId: tempPostId,
         host: host,
       );
@@ -412,29 +668,57 @@ class CommunityRepository {
   /// 发表评论
   ///
   /// [postId] 帖子ID
+  /// [peerId] 评论者的 PeerID
   /// [username] 评论用户名
   /// [content] 评论内容
+  /// [replyId] 需要回复的评论ID（可选，为空则是回复帖子）
   /// 返回新创建的评论ID，失败返回null
   Future<String?> createComment({
     required String postId,
+    required String peerId,
     required String username,
     required String content,
+    String? replyId,
     String? host,
   }) async {
+    debugPrint('[CommunityRepository] createComment 请求参数:');
+    debugPrint('  postId: $postId');
+    debugPrint('  peerId: $peerId');
+    debugPrint('  username: $username');
+    debugPrint('  content: $content');
+    debugPrint('  replyId: $replyId');
+
     try {
       final response = await _api.createComment(
         postId: postId,
+        peerId: peerId,
         username: username,
         content: content,
+        replyId: replyId,
         host: host,
       );
 
       final data = response.data;
-      if (data is Map<String, dynamic> && data['success'] == true) {
-        return data['new_id']?.toString();
+      debugPrint('[CommunityRepository] createComment 响应:');
+      debugPrint('  statusCode: ${response.statusCode}');
+      debugPrint('  data 类型: ${data.runtimeType}');
+      debugPrint('  data: $data');
+
+      if (data is Map<String, dynamic>) {
+        final success = data['success'];
+        final newId = data['new_id'];
+        final message = data['message'];
+        debugPrint('  success: $success (${success.runtimeType})');
+        debugPrint('  new_id: $newId');
+        debugPrint('  message: $message');
+
+        if (success == true) {
+          return newId?.toString();
+        }
       }
       return null;
     } catch (e) {
+      debugPrint('[CommunityRepository] createComment 异常: $e');
       return null;
     }
   }
@@ -459,6 +743,39 @@ class CommunityRepository {
       return data is Map<String, dynamic> && data['success'] == true;
     } catch (e) {
       return false;
+    }
+  }
+
+  /// 删除帖子
+  ///
+  /// [postIds] 要删除的帖子 ID 列表
+  /// 返回删除结果
+  Future<({bool success, String message, int rowAffected})> removePosts({
+    required List<String> postIds,
+    String? host,
+  }) async {
+    debugPrint('[CommunityRepository] removePosts 请求参数: ids=$postIds');
+    try {
+      final response = await _api.removePosts(ids: postIds, host: host);
+
+      final data = response.data;
+      debugPrint('[CommunityRepository] removePosts 响应: $data');
+      debugPrint('[CommunityRepository] removePosts 响应类型: ${data.runtimeType}');
+
+      if (data is Map<String, dynamic>) {
+        final rowAffected = data['row_affected'];
+        return (
+          success: data['success'] == true,
+          message: data['message']?.toString() ?? '',
+          rowAffected: rowAffected is int
+              ? rowAffected
+              : int.tryParse(rowAffected?.toString() ?? '0') ?? 0,
+        );
+      }
+      return (success: false, message: '响应格式错误', rowAffected: 0);
+    } catch (e) {
+      debugPrint('[CommunityRepository] removePosts 异常: $e');
+      return (success: false, message: '删除帖子失败: $e', rowAffected: 0);
     }
   }
 }

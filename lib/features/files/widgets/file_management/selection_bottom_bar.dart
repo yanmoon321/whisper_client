@@ -28,6 +28,10 @@ class SelectionBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!isSelectionMode && selectedCount == 0) {
+      return const SizedBox.shrink();
+    }
+
     final appColors = AppColors.of(context);
     // 底部安全区
     final double bottomPadding = MediaQuery.of(context).viewPadding.bottom;

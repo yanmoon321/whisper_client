@@ -28,8 +28,9 @@ class Comment {
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
-      updatedAt: json['updated_at']?.toString().isNotEmpty == true
-          ? DateTime.tryParse(json['updated_at'].toString())
+      // 注意：后端返回的字段名是 update_at（无 d），不是 updated_at
+      updatedAt: json['update_at']?.toString().isNotEmpty == true
+          ? DateTime.tryParse(json['update_at'].toString())
           : null,
       likes: json['likes'] is int
           ? json['likes']

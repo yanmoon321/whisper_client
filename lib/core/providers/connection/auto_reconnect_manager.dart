@@ -23,6 +23,12 @@ class AutoReconnectManager {
   /// 最大重连延迟（秒）
   final int maxDelaySec;
 
+  /// 最大重试次数（可选），为 null 表示不限制
+  final int? maxAttempts;
+
+  /// 已经尝试的次数
+  int _attemptCount = 0;
+
   /// 调试标签
   final String debugLabel;
 
@@ -34,6 +40,7 @@ class AutoReconnectManager {
     this.minDelaySec = 3,
     this.maxDelaySec = 60,
     this.debugLabel = 'AutoReconnect',
+    this.maxAttempts,
   }) : _delaySec = minDelaySec;
 
   /// 当前延迟秒数
@@ -102,6 +109,12 @@ class AutoReconnectManager {
     debugPrint('[$debugLabel] 启动自动重连，延迟 $_delaySec 秒');
 
     _timer = Timer(Duration(seconds: _delaySec), () async {
+      if (maxAttempts != null && _attemptCount >= maxAttempts!) {
+        debugPrint('[$debugLabel] 已达到最大重连次数，停止自动重连');
+        return;
+      }
+
+      _attemptCount++;
       // 检查是否应该跳过
       if (shouldSkip?.call() == true) {
         debugPrint('[$debugLabel] 跳过本次重连');
@@ -180,6 +193,7 @@ class AutoReconnectManager {
   void reset() {
     _delaySec = minDelaySec;
     _pausedForReason = null;
+    _attemptCount = 0;
     stop();
   }
 

@@ -60,8 +60,6 @@ class CommentSection extends StatelessWidget {
       children: [
         // 评论标题
         _buildHeader(appColors),
-        // 分隔线
-        Divider(color: appColors?.dividerColor, height: 1),
         // 评论列表
         if (isLoading)
           _buildLoadingState(appColors)
@@ -76,22 +74,13 @@ class CommentSection extends StatelessWidget {
   Widget _buildHeader(AppColors? appColors) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 24.h),
-      child: Row(
-        children: [
-          Text(
-            '评论',
-            style: TextStyle(
-              fontSize: 32.sp,
-              fontWeight: FontWeight.w600,
-              color: appColors?.defaultTextColor,
-            ),
-          ),
-          SizedBox(width: 16.w),
-          Text(
-            '($totalCount)',
-            style: TextStyle(fontSize: 28.sp, color: appColors?.hintText),
-          ),
-        ],
+      child: Text(
+        '共 $totalCount 条评论',
+        style: TextStyle(
+          fontSize: 28.sp,
+          fontWeight: FontWeight.w500,
+          color: appColors?.defaultTextColor,
+        ),
       ),
     );
   }

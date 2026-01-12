@@ -76,6 +76,8 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
                   context,
                   connectionState.currentBaseUrl,
                 ),
+                onRelayTap: () =>
+                    _showRelayPeerIdDialog(context, connectionState.nasPeerId),
               ),
               SizedBox(height: 40.h),
               // 功能快捷入口
@@ -306,5 +308,11 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
   void _showIpAddressDialog(BuildContext context, String? baseUrl) {
     if (baseUrl == null) return;
     IpAddressDialog.show(context, baseUrl: baseUrl);
+  }
+
+  /// 显示中继连接PeerID弹窗
+  void _showRelayPeerIdDialog(BuildContext context, String? peerId) {
+    if (peerId == null) return;
+    IpAddressDialog.showRelay(context, peerId: peerId);
   }
 }

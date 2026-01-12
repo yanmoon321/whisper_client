@@ -15,7 +15,7 @@ export 'dialogs/visibility_dialog.dart';
 export 'dialogs/friend_selector_dialog.dart';
 
 // Editor widgets
-export 'editor/cover_preview.dart';
+// export 'editor/cover_preview.dart';
 export 'editor/media_thumbnail_list.dart';
 export 'editor/topic_tag_bar.dart';
 

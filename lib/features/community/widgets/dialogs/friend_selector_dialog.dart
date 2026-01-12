@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/friend.dart';
 
@@ -221,16 +220,7 @@ class _FriendSelectorDialogState extends State<FriendSelectorDialog> {
         color: appColors?.cardBackground ?? Colors.grey[100],
       ),
       child: ClipOval(
-        child: friend.avatar.isNotEmpty
-            ? CachedNetworkImage(
-                imageUrl: friend.avatar,
-                fit: BoxFit.cover,
-                placeholder: (context, url) =>
-                    _buildAvatarPlaceholder(friend.name, appColors),
-                errorWidget: (context, url, error) =>
-                    _buildAvatarPlaceholder(friend.name, appColors),
-              )
-            : _buildAvatarPlaceholder(friend.name, appColors),
+        child: _buildAvatarPlaceholder(friend.name, appColors),
       ),
     );
   }

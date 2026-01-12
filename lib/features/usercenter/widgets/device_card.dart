@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -9,7 +10,8 @@ import '../../../core/theme/app_colors.dart';
 /// 显示 NAS 设备连接状态，包括：
 /// - 设备名称和在线状态指示器
 /// - 连接类型（局域网/中继/连接中/未连接）
-/// - IP 地址（局域网模式下可点击）
+/// - IP 地址（局域网模式下可点击显示IP）
+/// - PeerID（中继模式下可点击显示PeerID）
 /// - 设备图标
 ///
 /// Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6
@@ -17,10 +19,18 @@ class DeviceCard extends ConsumerWidget {
   /// 设备名称
   final String deviceName;
 
-  /// IP 地址点击回调（仅在局域网连接时可用）
+  /// IP 地址点击回调（局域网连接时触发）
   final VoidCallback? onIpTap;
 
-  const DeviceCard({super.key, required this.deviceName, this.onIpTap});
+  /// 中继连接点击回调（中继连接时触发，显示PeerID）
+  final VoidCallback? onRelayTap;
+
+  const DeviceCard({
+    super.key,
+    required this.deviceName,
+    this.onIpTap,
+    this.onRelayTap,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,7 +91,6 @@ class DeviceCard extends ConsumerWidget {
                   ],
                 ),
                 SizedBox(height: 16.h),
-                // 连接状态信息行
                 Row(
                   children: [
                     Text(
@@ -92,40 +101,79 @@ class DeviceCard extends ConsumerWidget {
                             appColors?.primaryBlue ?? const Color(0xFF317EF9),
                       ),
                     ),
-                    // 局域网连接时可点击显示IP
                     GestureDetector(
+                      behavior: HitTestBehavior.opaque,
                       onTap: status == ConnectionStatus.connectedLan
                           ? onIpTap
+                          : status == ConnectionStatus.connectedRelay
+                          ? onRelayTap
                           : null,
-                      child: Text(
-                        ' | ********',
-                        style: TextStyle(
-                          fontSize: 26.sp,
-                          color:
-                              appColors?.explainTextColor ??
-                              const Color(0xFF6C737E),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: 8.h,
+                          horizontal: 4.w,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              ' | ',
+                              style: TextStyle(
+                                fontSize: 26.sp,
+                                color:
+                                    appColors?.explainTextColor ??
+                                    const Color(0xFF6C737E),
+                              ),
+                            ),
+                            // 9个自绘六角星，跨平台一致
+                            for (int i = 0; i < 9; i++) ...[
+                              _SixPointStar(
+                                size: 10.w,
+                                color:
+                                    appColors?.explainTextColor ??
+                                    const Color(0xFF6C737E),
+                              ),
+                              if (i < 8) SizedBox(width: 4.w),
+                            ],
+                          ],
                         ),
                       ),
                     ),
                     SizedBox(width: 16.w),
-                    // 连接中时图标旋转动画
-                    status == ConnectionStatus.connecting
-                        ? _RotatingIcon(
+                    Builder(
+                      builder: (context) {
+                        final iconColor =
+                            appColors?.primaryBlue ?? const Color(0xFF317EF9);
+                        if (status == ConnectionStatus.connecting) {
+                          return _RotatingIcon(
                             icon: displayInfo.iconData,
                             size: 32.w,
-                            color:
-                                appColors?.primaryBlue ??
-                                const Color(0xFF317EF9),
-                          )
-                        : Icon(
-                            displayInfo.iconData,
-                            size: 32.w,
-                            color:
-                                appColors?.primaryBlue ??
-                                const Color(0xFF317EF9),
-                          ),
+                            color: iconColor,
+                          );
+                        }
+                        if (status == ConnectionStatus.disconnected) {
+                          return GestureDetector(
+                            onTap: () {
+                              ref
+                                  .read(connectionProvider.notifier)
+                                  .checkConnection();
+                            },
+                            child: Icon(
+                              Icons.refresh,
+                              size: 32.w,
+                              color: iconColor,
+                            ),
+                          );
+                        }
+                        return Icon(
+                          displayInfo.iconData,
+                          size: 32.w,
+                          color: iconColor,
+                        );
+                      },
+                    ),
                     SizedBox(width: 12.w),
-                    // 状态标签
                     Container(
                       padding: EdgeInsets.symmetric(
                         horizontal: 16.w,
@@ -288,4 +336,54 @@ class _RotatingIconState extends State<_RotatingIcon>
       },
     );
   }
+}
+
+/// 六角星组件 - 自绘实现，跨平台一致
+class _SixPointStar extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const _SixPointStar({required this.size, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _SixPointStarPainter(color: color),
+    );
+  }
+}
+
+/// 六角星绘制器 - 绘制 ✱ (U+2731) 样式的放射状星号
+/// 6条等宽直线从中心向外辐射
+class _SixPointStarPainter extends CustomPainter {
+  final Color color;
+
+  _SixPointStarPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth =
+          size.width *
+          0.18 // 线条粗细
+      ..strokeCap = StrokeCap.round; // 圆角端点
+
+    final centerX = size.width / 2;
+    final centerY = size.height / 2;
+    final radius = size.width / 2;
+
+    // 绘制6条放射状直线（每隔60度一条）
+    for (int i = 0; i < 6; i++) {
+      final angle = (i * 60) * math.pi / 180;
+      final endX = centerX + radius * math.cos(angle);
+      final endY = centerY + radius * math.sin(angle);
+      canvas.drawLine(Offset(centerX, centerY), Offset(endX, endY), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

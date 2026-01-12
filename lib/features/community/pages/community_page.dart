@@ -7,10 +7,12 @@ import 'package:easy_refresh/easy_refresh.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/connection_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/services/toast/app_toast.dart';
 import '../models/post.dart';
 import '../models/group_card.dart';
 import '../providers/community_provider.dart';
 import '../providers/community_state.dart';
+import '../utils/post_prefetch_manager.dart';
 import '../widgets/navigation/community_app_bar.dart';
 import '../widgets/navigation/filter_bar.dart';
 import '../widgets/cards/post_card.dart';
@@ -41,13 +43,15 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   );
   bool _hasLoadedPosts = false;
 
+  /// 帖子图片预取管理器
+  PostPrefetchManager? _prefetchManager;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    // 监听滚动事件，实现分页加载
     _scrollController.addListener(_onScroll);
   }
 
@@ -56,7 +60,19 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _refreshController.dispose();
+    _prefetchManager?.dispose();
     super.dispose();
+  }
+
+  /// 初始化预取管理器
+  void _initPrefetchManager() {
+    if (_prefetchManager != null) return;
+
+    final api = ref.read(connectionProvider.notifier).api;
+    _prefetchManager = PostPrefetchManager(
+      api: api,
+      prefetchAhead: 3, // 预取视口下方 3 个帖子
+    );
   }
 
   /// 判断是否已连接（LAN 或 Relay）
@@ -72,37 +88,56 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     final connectionState = ref.read(connectionProvider);
     if (_isConnected(connectionState)) {
       _hasLoadedPosts = true;
+      // 初始化预取管理器
+      _initPrefetchManager();
       ref.read(communityProvider.notifier).loadPosts();
     }
   }
 
-  /// 滚动监听，滚动到底部时加载更多
+  /// 滚动监听，滚动到底部时加载更多，同时触发预取
   /// 满足需求 3.1
   void _onScroll() {
-    //滚动到底的提前 200 像素触发加载
+    // 滚动到底的提前 200 像素触发加载
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 200) {
       ref.read(communityProvider.notifier).loadMorePosts();
     }
+
+    // 触发预取
+    final state = ref.read(communityProvider);
+    _prefetchManager?.onScroll(
+      _scrollController,
+      itemCount: state.items.length,
+      crossAxisCount: 2, // 瀑布流列数
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context); // Required for AutomaticKeepAliveClientMixin
     final appColors = AppColors.of(context);
-    final communityState = ref.watch(communityProvider);
-    final authState = ref.watch(authProvider);
-    final connectionState = ref.watch(connectionProvider);
+    final userName = ref.watch(authProvider.select((s) => s.username));
+    final selectedSort = ref.watch(communityProvider.select((s) => s.sortBy));
+    final selectedRegion = ref.watch(communityProvider.select((s) => s.region));
 
-    // 监听刷新触发器，点击 Tab 时触发刷新动画
+    // 监听刷新触发器（点击当前 Tab 刷新）
     ref.listen<int>(communityRefreshTriggerProvider, (previous, next) {
       _refreshController.callRefresh();
     });
 
-    // 监听连接状态变化，连接成功后加载帖子
+    // 监听连接状态变化，在连接就绪且尚未加载过帖子时触发加载
     ref.listen<ConnectionState>(connectionProvider, (previous, next) {
       if (_isConnected(next) && !_hasLoadedPosts) {
         _loadPostsWhenConnected();
+      }
+    });
+
+    // 监听帖子列表变化，更新预取管理器
+    ref.listen<CommunityState>(communityProvider, (previous, next) {
+      final posts = next.items.whereType<Post>().toList();
+      _prefetchManager?.updatePosts(posts);
+      if (previous?.items.isEmpty == true && next.items.isNotEmpty) {
+        _prefetchManager?.reset();
       }
     });
 
@@ -114,46 +149,48 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     return Scaffold(
       backgroundColor: appColors?.scaffoldBackground,
       appBar: CommunityAppBar(
-        userName: authState.username ?? '用户',
+        userName: userName ?? '用户',
         userAvatar: '', // TODO: 从用户信息获取头像
-        onAvatarTap: () => _navigateToUserProfile(authState.username),
+        onAvatarTap: () => _navigateToUserProfile(userName),
         onSearchTap: _onSearchTap,
         onAddTap: () => _showAddMenu(context),
         onNotificationTap: _onNotificationTap,
       ),
       body: Column(
         children: [
-          // 筛选栏
           FilterBar(
-            selectedSort: communityState.sortBy,
-            selectedRegion: communityState.region,
+            selectedSort: selectedSort,
+            selectedRegion: selectedRegion,
             onSortTap: () => _showSortOptions(context),
             onRegionTap: () => _showRegionOptions(context),
             onFilterTap: () => _showAdvancedFilter(context),
           ),
-          // 内容区域
-          Expanded(
-            child: _buildContent(
-              context,
-              communityState,
-              connectionState,
-              appColors,
-            ),
-          ),
+          Expanded(child: _buildContent(context, appColors)),
         ],
       ),
     );
   }
 
   /// 构建内容区域
-  Widget _buildContent(
-    BuildContext context,
-    CommunityState state,
-    ConnectionState connectionState,
-    AppColors? appColors,
-  ) {
-    // 连接中，显示加载状态
-    if (!_isConnected(connectionState)) {
+  Widget _buildContent(BuildContext context, AppColors? appColors) {
+    // 使用 select 精确监听需要的字段，避免不必要的重建
+    final isConnected = ref.watch(
+      connectionProvider.select(
+        (s) =>
+            s.status == ConnectionStatus.connectedLan ||
+            s.status == ConnectionStatus.connectedRelay,
+      ),
+    );
+    final isLoading = ref.watch(communityProvider.select((s) => s.isLoading));
+    final hasError = ref.watch(communityProvider.select((s) => s.hasError));
+    final error = ref.watch(communityProvider.select((s) => s.error));
+    final isEmpty = ref.watch(communityProvider.select((s) => s.isEmpty));
+    final items = ref.watch(communityProvider.select((s) => s.items));
+    final isLoadingMore = ref.watch(
+      communityProvider.select((s) => s.isLoadingMore),
+    );
+
+    if (!isConnected) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -170,21 +207,23 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     }
 
     // 初始加载中
-    if (state.isLoading && state.items.isEmpty) {
+    if (isLoading && items.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
     // 加载出错且无数据
-    if (state.hasError && state.items.isEmpty) {
-      return _buildErrorView(state.error!, appColors);
+    if (hasError && items.isEmpty) {
+      return _buildErrorView(error!, appColors);
     }
 
     // 空数据
-    if (state.isEmpty && !state.isLoading) {
+    if (isEmpty && !isLoading) {
       return _buildEmptyView(appColors);
     }
 
     // 瀑布流列表
+    // 底部添加额外 padding 防止被 MainTabBar 遮挡
+    final bottomPadding = MediaQuery.of(context).padding.bottom + 160.h;
     return EasyRefresh(
       controller: _refreshController,
       header: MaterialHeader(color: const Color(0xFF3374F4)),
@@ -193,46 +232,48 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
         _refreshController.finishRefresh();
       },
       child: MasonryGridView.builder(
+        key: const PageStorageKey<String>('community_masonry_grid'),
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 24.h),
+        padding: EdgeInsets.only(
+          left: 16.w,
+          right: 16.w,
+          top: 20.h,
+          bottom: bottomPadding,
+        ),
         gridDelegate: SliverSimpleGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 2,
         ),
-        mainAxisSpacing: 24.h,
-        crossAxisSpacing: 24.w,
-        itemCount: state.items.length + (state.isLoadingMore ? 1 : 0),
+        mainAxisSpacing: 12.h,
+        crossAxisSpacing: 12.w,
+        itemCount: items.length + (isLoadingMore ? 1 : 0),
         itemBuilder: (context, index) {
-          // 加载更多指示器
-          if (index >= state.items.length) {
+          if (index >= items.length) {
             return _buildLoadingMoreIndicator();
           }
 
-          final item = state.items[index];
-          return _buildCard(item);
+          final item = items[index];
+          if (item is Post) {
+            return PostCard(
+              key: ValueKey<String>('post_${item.id}'),
+              post: item,
+              onTap: () => _navigateToPostDetail(item),
+              onLikeTap: () =>
+                  ref.read(communityProvider.notifier).toggleLike(item.id),
+              onAuthorTap: () => _navigateToUserProfile(item.postUsername),
+            );
+          }
+          if (item is GroupCard) {
+            return card_widget.GroupCardWidget(
+              key: ValueKey<String>('group_${item.id}'),
+              group: item,
+              onTap: () => _navigateToGroupChat(item),
+            );
+          }
+          return const SizedBox.shrink();
         },
       ),
     );
-  }
-
-  /// 构建卡片
-  /// 满足需求 3.2: 支持 Post 和 GroupCard 两种卡片类型
-  Widget _buildCard(dynamic item) {
-    if (item is Post) {
-      return PostCard(
-        post: item,
-        onTap: () => _navigateToPostDetail(item),
-        onLikeTap: () =>
-            ref.read(communityProvider.notifier).toggleLike(item.id),
-        onAuthorTap: () => _navigateToUserProfile(item.postUsername),
-      );
-    } else if (item is GroupCard) {
-      return card_widget.GroupCardWidget(
-        group: item,
-        onTap: () => _navigateToGroupChat(item),
-      );
-    }
-    return const SizedBox.shrink();
   }
 
   /// 构建加载更多指示器
@@ -368,12 +409,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   void _navigateToGroupChat(GroupCard group) {
     // TODO: 导航到群聊页面（群聊功能待实现）
     debugPrint('Navigate to group chat: ${group.id}');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('群聊功能开发中: ${group.name}'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    AppToast.info('群聊功能开发中: ${group.name}');
   }
 
   /// 导航到发布帖子页面

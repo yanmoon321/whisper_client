@@ -93,8 +93,11 @@ class ConnectionManager {
     : lanStrategy = lanStrategy ?? LanStrategy(),
       relayStrategy = relayStrategy ?? RelayStrategy();
 
-  /// 设置 API 客户端（用于 Relay 验证）
-  set api(Api? value) => relayStrategy.api = value;
+  /// 设置 API 客户端（用于 LAN 和 Relay 验证）
+  set api(Api? value) {
+    lanStrategy.api = value;
+    relayStrategy.api = value;
+  }
 
   /// 设置 NAS PeerID
   Future<void> setNasPeerId(String peerId) async {
@@ -305,10 +308,14 @@ class ConnectionManager {
     debugPrint('[ConnectionManager] 已断开所有连接');
   }
 
-  /// 验证当前连接是否有效
-  Future<bool> verify() async {
+  Future<bool> verifyCurrent() async {
     if (_currentStrategy == null) return false;
     return await _currentStrategy!.verify();
+  }
+
+  /// 验证当前连接是否有效
+  Future<bool> verify() async {
+    return verifyCurrent();
   }
 
   /// 设置 LAN 连接信息（供外部调用）

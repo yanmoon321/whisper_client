@@ -1,9 +1,10 @@
-import 'package:hive_flutter/hive_flutter.dart';
+import '../../../core/services/storage/search_history_store.dart';
+import '../../../core/services/storage/drift_search_history_store.dart';
 
 /// SearchHistory manages the user's file search history.
 ///
 /// It provides methods to add, remove, and clear search keywords,
-/// with automatic persistence using Hive.
+/// with automatic persistence using SQLite (Drift).
 ///
 /// Requirements: 7.5 - persist recent search records and allow clearing
 class SearchHistory {
@@ -13,9 +14,14 @@ class SearchHistory {
   /// Maximum number of keywords to store
   final int maxItems;
 
-  /// Hive box name for persistence
-  static const String _boxName = 'search_history';
-  static const String _keywordsKey = 'keywords';
+  /// Store 实例（用于持久化）
+  static SearchHistoryStore? _store;
+
+  /// 获取或创建 Store 实例
+  static SearchHistoryStore get _storeInstance {
+    _store ??= DriftSearchHistoryStore();
+    return _store!;
+  }
 
   /// Creates a SearchHistory instance
   SearchHistory({List<String>? keywords, this.maxItems = 20})
@@ -76,8 +82,18 @@ class SearchHistory {
 
   /// Saves the search history to persistent storage.
   Future<void> save() async {
-    final box = await _openBox();
-    await box.put(_keywordsKey, keywords);
+    final store = _storeInstance;
+    await store.initialize();
+
+    // 清空现有数据并重新添加
+    await store.clear();
+    for (final keyword in keywords.reversed) {
+      // 反向添加，确保最新的在前
+      await store.addKeyword(keyword);
+    }
+
+    // 截断到 maxItems
+    await store.truncate(maxItems);
   }
 
   /// Loads the search history from persistent storage.
@@ -85,36 +101,18 @@ class SearchHistory {
   /// Returns a new SearchHistory instance with the loaded keywords.
   /// If no history exists, returns an empty SearchHistory.
   static Future<SearchHistory> load({int maxItems = 20}) async {
-    final box = await _openBox();
-    final storedKeywords = box.get(_keywordsKey);
+    final store = _storeInstance;
+    await store.initialize();
 
-    if (storedKeywords == null) {
-      return SearchHistory(maxItems: maxItems);
-    }
-
-    // Convert to List<String> safely
-    final keywords = (storedKeywords as List).cast<String>().toList();
-
-    // Ensure we don't exceed maxItems
-    if (keywords.length > maxItems) {
-      keywords.removeRange(maxItems, keywords.length);
-    }
-
+    final keywords = await store.getHistory(limit: maxItems);
     return SearchHistory(keywords: keywords, maxItems: maxItems);
   }
 
-  /// Opens the Hive box for search history
-  static Future<Box<dynamic>> _openBox() async {
-    if (Hive.isBoxOpen(_boxName)) {
-      return Hive.box(_boxName);
-    }
-    return await Hive.openBox(_boxName);
-  }
-
-  /// Closes the Hive box (useful for testing)
-  static Future<void> closeBox() async {
-    if (Hive.isBoxOpen(_boxName)) {
-      await Hive.box(_boxName).close();
+  /// Closes the store (useful for testing)
+  static Future<void> closeStore() async {
+    if (_store != null) {
+      await _store!.close();
+      _store = null;
     }
   }
 

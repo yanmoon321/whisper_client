@@ -3,11 +3,14 @@ import '../../../core/services/nas/nas_bridge.dart';
 import '../models/transfer_task.dart';
 import 'file_uploader.dart';
 import 'dart:io';
-import 'package:hive/hive.dart';
+import 'dart:async';
 import '../../../core/providers/connection_provider.dart';
 import '../../../core/services/transfer/foreground_transfer_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../data/repositories/file_repository.dart';
+import '../../../core/services/storage/transfer_task_store.dart';
+import '../../../core/services/storage/storage_provider.dart';
 
 // 全局 Provider，使用 NotifierProvider
 final transferManagerProvider =
@@ -18,7 +21,13 @@ final transferManagerProvider =
 class TransferManager extends Notifier<List<TransferTask>> {
   // 本地维护活跃的上传器
   final Map<String, FileUploader> _uploaders = {};
-  Box<TransferTask>? _box;
+
+  // 当前用户的 PeerID 和用户名（用于 Store 隔离）
+  String? _currentPeerId;
+  String? _currentUsername;
+
+  // 上传队列：确保 /upload/init 请求串行执行，避免后端 SQLite 锁冲突
+  Future<void> _currentInitTask = Future.value();
 
   // 依赖项
   final ForegroundTransferService _foregroundService =
@@ -33,6 +42,9 @@ class TransferManager extends Notifier<List<TransferTask>> {
     // 初始化现在由 AuthProvider（登录/调试模式）严格触发
     return [];
   }
+
+  /// 获取 TransferTaskStore
+  TransferTaskStore get _store => ref.read(transferTaskStoreProvider);
 
   /// 根据当前连接的 NAS PeerID + 用户名初始化存储
   /// 这是操作用户的唯一数据来源
@@ -77,48 +89,45 @@ class TransferManager extends Notifier<List<TransferTask>> {
     final safePeerId = peerId.replaceAll(RegExp(r'[^\w]'), '_');
     final safeUsername = username.replaceAll(RegExp(r'[^\w]'), '_');
 
-    // Box 名称格式: transfer_tasks_{nas_id}_{username}
-    final boxName = 'transfer_tasks_${safePeerId}_$safeUsername';
-
-    if (_box != null && _box!.isOpen && _box!.name != boxName) {
-      await _box!.close();
+    // 如果已经是同一用户，不需要重新加载
+    if (_currentPeerId == safePeerId && _currentUsername == safeUsername) {
+      return;
     }
 
-    if (_box != null && _box!.isOpen && _box!.name == boxName) {
-      return; // 该用户的 Box 已打开
-    }
+    _currentPeerId = safePeerId;
+    _currentUsername = safeUsername;
 
-    debugPrint(
-      '[TransferManager] 正在为用户初始化 Hive 存储: $username @ NAS: $peerId (Box: $boxName)',
-    );
+    debugPrint('[TransferManager] 正在为用户初始化存储: $username @ NAS: $peerId');
 
-    if (Hive.isBoxOpen(boxName)) {
-      _box = Hive.box<TransferTask>(boxName);
-    } else {
-      _box = await Hive.openBox<TransferTask>(boxName);
-    }
-
-    // 从磁盘加载任务
-    final tasks = _box!.values.toList();
+    // 从 SQLite 加载任务
+    final tasks = await _store.getTasksForUser(safePeerId, safeUsername);
 
     // 恢复逻辑：将"上传中"状态重置为"已暂停"，防止状态锁定
-    final recoveredTasks = tasks.map((t) {
+    final recoveredTasks = <TransferTask>[];
+    for (final t in tasks) {
       if (t.status == TransferStatus.uploading ||
           t.status == TransferStatus.pending) {
-        return t.copyWith(status: TransferStatus.paused, message: '应用已重启，任务暂停');
+        final recovered = t.copyWith(
+          status: TransferStatus.paused,
+          message: '应用已重启，任务暂停',
+        );
+        recoveredTasks.add(recovered);
+        // 更新数据库中的状态
+        await _store.updateTaskStatus(
+          t.id,
+          status: TransferStatus.paused,
+          message: '应用已重启，任务暂停',
+        );
+      } else {
+        recoveredTasks.add(t);
       }
-      return t;
-    }).toList();
+    }
 
     // 按创建时间降序排序（最新的在前）
     recoveredTasks.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     state = recoveredTasks;
-
-    // 将标准化后的状态同步回数据库
-    for (var task in recoveredTasks) {
-      await _box!.put(task.id, task);
-    }
+    debugPrint('[TransferManager] 加载了 ${recoveredTasks.length} 个任务');
   }
 
   Future<void> startUpload({
@@ -128,13 +137,14 @@ class TransferManager extends Notifier<List<TransferTask>> {
     required String storageName,
     required String username,
     required int parentId,
+    String? mimeType,
   }) async {
     // 严格检查：必须已初始化存储
-    if (_box == null || !_box!.isOpen) {
+    if (_currentPeerId == null || _currentUsername == null) {
       // 最后尝试使用传入的用户名初始化
       await _initFromConnectionService(username);
-      if (_box == null || !_box!.isOpen) {
-        debugPrint('[TransferManager] 严重错误: 无法开始上传，存储 Box 未打开（可能缺少 PeerID）');
+      if (_currentPeerId == null || _currentUsername == null) {
+        debugPrint('[TransferManager] 严重错误: 无法开始上传，存储未初始化（可能缺少 PeerID）');
         return;
       }
     }
@@ -159,20 +169,21 @@ class TransferManager extends Notifier<List<TransferTask>> {
       fileSize: fileSize,
       createdAt: DateTime.now(),
       storageName: storageName,
+      mimeType: mimeType,
       status: TransferStatus.pending,
     );
 
-    // 2. 立即持久化
-    await _box!.put(taskId, task);
+    // 2. 立即持久化到 SQLite
+    await _store.saveTask(_currentPeerId!, _currentUsername!, task);
 
     // 3. 更新内存状态
     state = [task, ...state];
 
-    // 4. 开始执行上传
-    _executeUpload(task, storageUuid, username, parentId);
+    // 4. 启动上传任务
+    _queueUpload(task, storageUuid, username, parentId);
   }
 
-  void _executeUpload(
+  void _queueUpload(
     TransferTask task,
     String storageUuid,
     String username,
@@ -189,23 +200,32 @@ class TransferManager extends Notifier<List<TransferTask>> {
       api: connectionNotifier.api,
       getConnectionStatus: () => ref.read(connectionProvider).status,
       checkConnection: () => connectionNotifier.checkConnection(),
+      mimeType: task.mimeType,
       onProgress: (progress, speed) {
         _updateTaskProgress(task.id, progress, speed);
-        // 更新前台服务通知
         _updateForegroundNotification();
       },
     );
 
     _uploaders[task.id] = uploader;
-    // 更新任务状态
     _updateTaskStatus(task.id, TransferStatus.uploading, message: "正在上传...");
 
-    // 启动前台服务
     _foregroundService.onTransferStarted();
 
     uploader
         .start()
-        .then((_) {
+        .then((_) async {
+          debugPrint('[TransferManager] 上传完成，开始刷新目录树...');
+          try {
+            final repository = ref.read(fileRepositoryProvider);
+            final success = await repository.refreshDirTree();
+            debugPrint('[TransferManager] 目录树刷新结果: $success');
+          } catch (e) {
+            debugPrint(
+              '[TransferManager] refreshDirTree after upload failed: $e',
+            );
+          }
+          debugPrint('[TransferManager] 更新任务状态为 completed');
           _updateTaskStatus(
             task.id,
             TransferStatus.completed,
@@ -213,7 +233,6 @@ class TransferManager extends Notifier<List<TransferTask>> {
             progress: 1.0,
           );
           _uploaders.remove(task.id);
-          // 通知前台服务任务完成
           _foregroundService.onTransferFinished();
         })
         .catchError((e) {
@@ -223,7 +242,6 @@ class TransferManager extends Notifier<List<TransferTask>> {
             message: "上传失败: $e",
           );
           _uploaders.remove(task.id);
-          // 通知前台服务任务完成（失败也算完成）
           _foregroundService.onTransferFinished();
         });
   }
@@ -276,8 +294,8 @@ class TransferManager extends Notifier<List<TransferTask>> {
         .toList();
 
     state = active;
-    if (_box != null && completedIds.isNotEmpty) {
-      await _box!.deleteAll(completedIds);
+    if (completedIds.isNotEmpty) {
+      await _store.deleteTasks(completedIds);
     }
   }
 
@@ -296,11 +314,14 @@ class TransferManager extends Notifier<List<TransferTask>> {
           t,
     ];
 
-    final updatedTask = state.firstWhere(
-      (t) => t.id == taskId,
-      orElse: () => state.first,
+    // 异步更新数据库（不阻塞 UI）
+    _store.updateTaskStatus(
+      taskId,
+      status: TransferStatus.uploading,
+      progress: progress,
+      speed: speed,
+      message: "上传中 ${(progress * 100).toStringAsFixed(0)}%",
     );
-    _box?.put(taskId, updatedTask);
   }
 
   void _updateTaskStatus(
@@ -321,13 +342,12 @@ class TransferManager extends Notifier<List<TransferTask>> {
           t,
     ];
 
-    try {
-      final index = state.indexWhere((t) => t.id == taskId);
-      if (index != -1) {
-        _box?.put(taskId, state[index]);
-      }
-    } catch (e) {
-      debugPrint("[TransferManager] 更新持久化失败: $e");
-    }
+    // 异步更新数据库（不阻塞 UI）
+    _store.updateTaskStatus(
+      taskId,
+      status: status,
+      message: message,
+      progress: progress,
+    );
   }
 }

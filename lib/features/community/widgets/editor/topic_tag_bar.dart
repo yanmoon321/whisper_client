@@ -15,38 +15,53 @@ class TopicTagBar extends StatelessWidget {
   /// 点击话题回调
   final Function(String) onTopicTap;
 
+  /// 是否正在加载话题
+  final bool isLoading;
+
   const TopicTagBar({
     super.key,
     required this.suggestedTopics,
     required this.onTopicTap,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 标题
-        Text(
-          '添加话题',
-          style: TextStyle(
-            fontSize: 28.sp,
-            fontWeight: FontWeight.w500,
-            color: appColors?.defaultTextColor,
+    // 如果正在加载，显示加载指示器
+    if (isLoading) {
+      return SizedBox(
+        height: 60.h,
+        child: Center(
+          child: SizedBox(
+            width: 24.r,
+            height: 24.r,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: appColors?.primaryBlue,
+            ),
           ),
         ),
-        SizedBox(height: 24.h),
-        // 话题标签列表
-        Wrap(
-          spacing: 16.w,
-          runSpacing: 16.h,
-          children: suggestedTopics.map((topic) {
-            return _buildTopicChip(context, appColors, topic);
-          }).toList(),
-        ),
-      ],
+      );
+    }
+
+    // 如果没有话题，不显示
+    if (suggestedTopics.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    // 设计图样式：横向滚动的标签列表，无标题
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: suggestedTopics.map((topic) {
+          return Padding(
+            padding: EdgeInsets.only(right: 16.w),
+            child: _buildTopicChip(context, appColors, topic),
+          );
+        }).toList(),
+      ),
     );
   }
 

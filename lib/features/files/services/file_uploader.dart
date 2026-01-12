@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -32,10 +33,26 @@ class FileUploader {
   final String storageName; //存储空间名字
   final String username; //用户名
   final int parentId; //当前文件夹的id
+  final String? mimeType; // 文件 MIME 类型
   final ProgressCallback? onProgress;
   final Api api; // API 客户端
   final ConnectionStatusGetter getConnectionStatus; // 获取连接状态的回调
   final CheckConnectionCallback checkConnection; // 检查连接的回调
+
+  static Future<void> _initQueue = Future.value();
+
+  static Future<T> _runInInitQueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _initQueue = _initQueue.then((_) async {
+      try {
+        final result = await action();
+        completer.complete(result);
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   FileUploader({
     required this.filePath,
@@ -47,23 +64,143 @@ class FileUploader {
     required this.api,
     required this.getConnectionStatus,
     required this.checkConnection,
+    this.mimeType,
     this.onProgress,
   });
 
   bool _isCancelled = false;
 
+  bool _initDone = false;
+  int? _cachedFileSize;
+  int? _cachedChunkSize;
+  int? _cachedTotalChunks;
+  int? _cachedMaxConcurrency;
+  String? _cachedFileId;
+
   void cancel() {
     _isCancelled = true;
   }
 
-  // 主入口：开始上传
   Future<void> start() async {
-    await _runUploadFlow(fullUpload: true);
+    await _ensurePrecheckAndInit();
+    if (_isCancelled) return;
+
+    final fileId = _cachedFileId;
+    final fileSize = _cachedFileSize;
+    final chunkSize = _cachedChunkSize;
+    final totalChunks = _cachedTotalChunks;
+    final maxConcurrency = _cachedMaxConcurrency;
+
+    if (fileId == null ||
+        fileSize == null ||
+        chunkSize == null ||
+        totalChunks == null ||
+        maxConcurrency == null) {
+      throw Exception('上传会话未正确初始化');
+    }
+
+    final file = File(filePath);
+    if (!await file.exists()) throw Exception('文件不存在');
+
+    debugPrint('Step 3: 开始分片上传 (FileID: $fileId, 并发: $maxConcurrency)...');
+    debugPrint(
+      '分片上传参数: FileID: $fileId, TotalChunks: $totalChunks, FileSize: $fileSize, ChunkSize: $chunkSize',
+    );
+
+    final wasCancelledBeforeUpload = _isCancelled;
+
+    await _uploadChunksConcurrent(
+      file,
+      fileId,
+      totalChunks,
+      fileSize,
+      chunkSize,
+      maxConcurrency,
+    );
+
+    if (wasCancelledBeforeUpload) {
+      debugPrint('>>> 上传在开始前被取消，跳过完成步骤');
+      return;
+    }
+
+    debugPrint('Step 4: 完成上传...');
+    try {
+      await _completeUpload(fileId);
+      debugPrint('上传成功!');
+    } catch (e) {
+      debugPrint('>>> 完成上传失败: $e');
+      if (_isCancelled) {
+        debugPrint('>>> 用户已取消，忽略完成上传错误');
+        return;
+      }
+      rethrow;
+    }
   }
 
-  // 仅执行预检查和初始化（调试用）
   Future<void> startPrecheckAndInitOnly() async {
-    await _runUploadFlow(fullUpload: false);
+    await _ensurePrecheckAndInit();
+    if (_cachedFileId != null) {
+      debugPrint('>>> 仅测试预检查与初始化，流程结束。');
+    }
+  }
+
+  Future<void> _ensurePrecheckAndInit() async {
+    if (_initDone && _cachedFileId != null) {
+      debugPrint('>>> 已完成预检查与初始化，复用现有会话');
+      return;
+    }
+
+    final file = File(filePath);
+    if (!await file.exists()) throw Exception('文件不存在');
+
+    final fileSize = await file.length();
+    final fileName = file.uri.pathSegments.last;
+
+    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
+    final chunkSize = isRelay ? kChunkSizeRelay : kChunkSizeLan;
+    final maxConcurrency = isRelay ? kMaxConcurrencyRelay : kMaxConcurrencyLan;
+
+    debugPrint(
+      '上传模式: ${isRelay ? "中继" : "局域网"}, 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
+    );
+
+    final totalChunks = (fileSize / chunkSize).ceil();
+
+    debugPrint('Step 0: 预检查...');
+    await _precheck(fileName, fileSize);
+    if (_isCancelled) return;
+
+    if (onProgress != null) {
+      onProgress!(0.01, '准备中');
+    }
+
+    debugPrint(
+      'Step 1: 计算文件哈希 (Size: ${(fileSize / 1024 / 1024).toStringAsFixed(2)} MB)...',
+    );
+
+    final fileHash = await compute(_calculateSha256, filePath);
+    if (_isCancelled) return;
+
+    if (onProgress != null) {
+      onProgress!(0.05, '校验中');
+    }
+
+    debugPrint('Step 2: 初始化会话...');
+    final fileId = await _initUploadSession(
+      fileName,
+      fileSize,
+      totalChunks,
+      fileHash,
+      chunkSize,
+    );
+    debugPrint('>>> 初始化成功, FileID: $fileId');
+
+    _cachedFileId = fileId;
+    _cachedFileSize = fileSize;
+    _cachedChunkSize = chunkSize;
+    _cachedTotalChunks = totalChunks;
+    _cachedMaxConcurrency = maxConcurrency;
+    _initDone = true;
   }
 
   Future<void> _runUploadFlow({required bool fullUpload}) async {
@@ -88,6 +225,10 @@ class FileUploader {
     await _precheck(fileName, fileSize);
     if (_isCancelled) return;
 
+    if (onProgress != null) {
+      onProgress!(0.01, '准备中');
+    }
+
     debugPrint(
       'Step 1: 计算文件哈希 (Size: ${(fileSize / 1024 / 1024).toStringAsFixed(2)} MB)...',
     );
@@ -95,6 +236,10 @@ class FileUploader {
     // 1. 计算文件哈希 (SHA256)
     final fileHash = await compute(_calculateSha256, filePath);
     if (_isCancelled) return;
+
+    if (onProgress != null) {
+      onProgress!(0.05, '校验中');
+    }
 
     debugPrint('Step 2: 初始化会话...');
     // 2. 初始化上传
@@ -204,7 +349,7 @@ class FileUploader {
   }
 
   // ----------------------------------------------------------------
-  // 步骤 2: 初始化会话
+  // 步骤 2: 初始化会话（带重试机制，处理 SQLITE_BUSY）
   // ----------------------------------------------------------------
   Future<String> _initUploadSession(
     String fileName,
@@ -212,40 +357,85 @@ class FileUploader {
     int totalChunks,
     String fileHash,
     int chunkSize,
-  ) async {
-    const fileType = "application/octet-stream";
-    debugPrint(
-      '>>> 初始化会话参数: filename=$fileName, savepath=$targetPath, filesize=$fileSize, totalChunks=$totalChunks, chunkSize=$chunkSize, fileHash=$fileHash, uuid=$storageUuid, filetype=$fileType, username=$username, parentid=$parentId, storagename=$storageName',
-    );
-    final resp = await api.uploadInit(
-      filename: fileName,
-      savepath: targetPath,
-      filesize: fileSize,
-      totalChunks: totalChunks,
-      chunkSize: chunkSize,
-      fileHash: fileHash,
-      uuid: storageUuid,
-      filetype: fileType,
-      username: username,
-      parentid: parentId,
-      storageName: storageName,
-    );
+  ) {
+    return _runInInitQueue<String>(() async {
+      final mimeTypeValue = mimeType ?? "application/octet-stream";
+      debugPrint(
+        '>>> 初始化会话参数: filename=$fileName, savepath=$targetPath, filesize=$fileSize, totalChunks=$totalChunks, chunkSize=$chunkSize, fileHash=$fileHash, uuid=$storageUuid, mimetype=$mimeTypeValue, username=$username, parentid=$parentId, storagename=$storageName',
+      );
 
-    // 假设 NasApi 会自动处理 JSON 解析，resp.data 可能是 Map 或 String
-    Map<String, dynamic> data;
-    if (resp.data is Map) {
-      data = resp.data as Map<String, dynamic>;
-    } else {
-      data = jsonDecode(resp.data.toString());
-    }
+      const maxRetries = 5;
+      const retryDelay = Duration(milliseconds: 500);
 
-    debugPrint('>>> 初始化会话完整响应: $data');
+      for (var attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          final resp = await api.uploadInit(
+            filename: fileName,
+            savepath: targetPath,
+            filesize: fileSize,
+            totalChunks: totalChunks,
+            chunkSize: chunkSize,
+            fileHash: fileHash,
+            uuid: storageUuid,
+            mimetype: mimeTypeValue,
+            username: username,
+            parentid: parentId,
+            storageName: storageName,
+          );
 
-    if (data['status'] == 'success') {
-      return data['fileId'];
-    } else {
-      throw Exception('初始化失败: ${data['message']}');
-    }
+          final statusCode = resp.statusCode ?? 0;
+          if (statusCode != 200) {
+            final body = resp.data?.toString() ?? '';
+            throw Exception('HTTP $statusCode: $body');
+          }
+
+          Map<String, dynamic> data;
+          try {
+            if (resp.data is Map) {
+              data = resp.data as Map<String, dynamic>;
+            } else {
+              data = jsonDecode(resp.data.toString());
+            }
+          } catch (decodeError) {
+            final raw = resp.data?.toString() ?? '';
+            throw Exception('解析 /upload/init 响应失败: $decodeError; 原始内容: $raw');
+          }
+
+          debugPrint('>>> 初始化会话完整响应: $data');
+
+          if (data['status'] == 'success') {
+            return data['fileId'];
+          } else {
+            final message = data['message']?.toString() ?? '';
+            if (message.contains('database is locked') ||
+                message.contains('SQLITE_BUSY')) {
+              throw Exception('数据库繁忙');
+            }
+            throw Exception('初始化失败: $message');
+          }
+        } catch (e) {
+          final errorMsg = e.toString();
+          final isRetryable =
+              errorMsg.contains('database is locked') ||
+              errorMsg.contains('SQLITE_BUSY') ||
+              errorMsg.contains('数据库繁忙') ||
+              errorMsg.contains('400');
+
+          if (isRetryable && attempt < maxRetries) {
+            debugPrint(
+              '>>> 初始化会话失败 (尝试 $attempt/$maxRetries): $e，${retryDelay.inMilliseconds}ms 后重试...',
+            );
+            await Future.delayed(retryDelay * attempt);
+            continue;
+          }
+
+          debugPrint('>>> 初始化会话最终失败: $e');
+          rethrow;
+        }
+      }
+
+      throw Exception('初始化会话失败：重试次数耗尽');
+    });
   }
 
   // ----------------------------------------------------------------

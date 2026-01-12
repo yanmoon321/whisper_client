@@ -1,13 +1,20 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import '../../../../core/providers/connection_provider.dart';
+import '../../../../core/services/image/image_cache_service.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/nas_path_utils.dart';
 import '../../../../core/widgets/common/nas_cached_image.dart';
 import '../../models/post_attachment.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 媒体轮播组件
 /// 支持图片/视频/文档滑动展示
-/// 满足需求 13.1, 13.2, 13.3, 13.4, 13.5, 13.6, 13.7
-class MediaCarousel extends StatefulWidget {
+/// 实现懒加载策略：只加载当前显示的图片，不一次性加载所有附件
+/// 实现相邻图片预取：滑动时预取下一张图片
+/// 满足需求 13.1, 13.2, 13.3, 13.4, 13.5, 13.6, 13.7, 17.1, 17.2
+class MediaCarousel extends ConsumerStatefulWidget {
   /// 媒体附件列表
   final List<PostAttachment> items;
 
@@ -37,18 +44,30 @@ class MediaCarousel extends StatefulWidget {
   });
 
   @override
-  State<MediaCarousel> createState() => _MediaCarouselState();
+  ConsumerState<MediaCarousel> createState() => _MediaCarouselState();
 }
 
-class _MediaCarouselState extends State<MediaCarousel> {
+class _MediaCarouselState extends ConsumerState<MediaCarousel> {
   late PageController _pageController;
   late int _currentIndex;
+
+  /// 已加载的图片索引集合（懒加载策略）
+  /// 只有在这个集合中的索引才会真正加载图片
+  /// Requirements: 17.1
+  final Set<int> _loadedIndices = {};
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.currentIndex;
     _pageController = PageController(initialPage: _currentIndex);
+
+    // 初始化时只加载当前图片
+    // Requirements: 17.1
+    _loadedIndices.add(_currentIndex);
+
+    // 预取相邻图片
+    _prefetchAdjacentImages(_currentIndex);
   }
 
   @override
@@ -57,6 +76,9 @@ class _MediaCarouselState extends State<MediaCarousel> {
     if (widget.currentIndex != oldWidget.currentIndex) {
       _currentIndex = widget.currentIndex;
       _pageController.jumpToPage(_currentIndex);
+
+      // 确保新索引被加载
+      _loadedIndices.add(_currentIndex);
     }
   }
 
@@ -64,6 +86,72 @@ class _MediaCarouselState extends State<MediaCarousel> {
   void dispose() {
     _pageController.dispose();
     super.dispose();
+  }
+
+  /// 预取相邻图片
+  ///
+  /// 在 PageView 的 onPageChanged 中触发
+  /// 滑动到第 N 张时，预取第 N+1 张（和可选的 N-1 张）
+  /// Requirements: 17.2
+  void _prefetchAdjacentImages(int currentIndex) {
+    if (!ImageCacheService.isInitialized) return;
+
+    final cacheService = ImageCacheService.instance;
+    final api = ref.read(connectionProvider.notifier).api;
+    final keysToPreload = <String>[];
+
+    // 收集需要预取的图片 key
+    // 预取下一张（N+1）
+    if (currentIndex + 1 < widget.items.length) {
+      final nextItem = widget.items[currentIndex + 1];
+      if (nextItem.mediaType == MediaType.image) {
+        final uuid = nextItem.storageUuid ?? widget.storageUuid ?? '';
+        final key = _buildCacheKey(uuid, nextItem.fullPath);
+        keysToPreload.add(key);
+
+        // 标记为已加载，这样 PageView 滑动到时可以直接显示
+        _loadedIndices.add(currentIndex + 1);
+      }
+    }
+
+    // 可选：预取上一张（N-1），用户可能往回滑
+    if (currentIndex - 1 >= 0) {
+      final prevItem = widget.items[currentIndex - 1];
+      if (prevItem.mediaType == MediaType.image) {
+        final uuid = prevItem.storageUuid ?? widget.storageUuid ?? '';
+        final key = _buildCacheKey(uuid, prevItem.fullPath);
+        keysToPreload.add(key);
+
+        // 标记为已加载
+        _loadedIndices.add(currentIndex - 1);
+      }
+    }
+
+    // 执行预取
+    if (keysToPreload.isNotEmpty) {
+      _log('预取相邻图片: $keysToPreload');
+      cacheService.prefetch(
+        keysToPreload,
+        thumbnail: true, // 详情页轮播图使用缩略图
+        downloader: (key) => api.downloadByKey(key, thumbnail: true),
+      );
+    }
+  }
+
+  /// 构建缓存 key
+  String _buildCacheKey(String storageUuid, String path) {
+    return NasPathUtils.buildKey(
+      storageUuid: storageUuid,
+      username: widget.postUsername,
+      path: path,
+    );
+  }
+
+  /// 日志输出
+  void _log(String message) {
+    if (kDebugMode) {
+      debugPrint('[MediaCarousel] $message');
+    }
   }
 
   @override
@@ -81,8 +169,16 @@ class _MediaCarouselState extends State<MediaCarousel> {
           controller: _pageController,
           itemCount: widget.items.length,
           onPageChanged: (index) {
-            setState(() => _currentIndex = index);
+            setState(() {
+              _currentIndex = index;
+              // 标记当前索引为已加载
+              _loadedIndices.add(index);
+            });
             widget.onIndexChanged?.call(index);
+
+            // 预取相邻图片
+            // Requirements: 17.2
+            _prefetchAdjacentImages(index);
           },
           itemBuilder: (context, index) {
             final item = widget.items[index];
@@ -133,18 +229,19 @@ class _MediaCarouselState extends State<MediaCarousel> {
   ) {
     return GestureDetector(
       onTap: () => widget.onItemTap?.call(index, item),
-      child: _buildMediaContent(context, item, appColors),
+      child: _buildMediaContent(context, item, index, appColors),
     );
   }
 
   Widget _buildMediaContent(
     BuildContext context,
     PostAttachment item,
+    int index,
     AppColors? appColors,
   ) {
     switch (item.mediaType) {
       case MediaType.image:
-        return _buildImageContent(context, item, appColors);
+        return _buildImageContent(context, item, index, appColors);
       case MediaType.video:
         return _buildVideoContent(item, appColors);
       case MediaType.audio:
@@ -157,10 +254,27 @@ class _MediaCarouselState extends State<MediaCarousel> {
   Widget _buildImageContent(
     BuildContext context,
     PostAttachment item,
+    int index,
     AppColors? appColors,
   ) {
     // 获取 storageUuid：优先使用附件自带的，否则使用传入的
     final uuid = item.storageUuid ?? widget.storageUuid ?? '';
+
+    // 懒加载策略：只有在 _loadedIndices 中的索引才真正加载图片
+    // Requirements: 17.1
+    if (!_loadedIndices.contains(index)) {
+      // 未加载的图片显示占位符
+      return Container(
+        color: appColors?.cardBackground ?? Colors.grey[100],
+        child: Center(
+          child: Icon(
+            Icons.image_outlined,
+            size: 64.r,
+            color: appColors?.secondaryIconColor,
+          ),
+        ),
+      );
+    }
 
     // 计算目标解码尺寸，限制内存占用
     // 使用屏幕宽度和显示区域高度计算，限制最大 2048 像素
@@ -176,7 +290,7 @@ class _MediaCarouselState extends State<MediaCarousel> {
       width: double.infinity,
       // 只限制宽度，让高度自适应，避免拉伸
       memCacheWidth: targetWidthPx,
-      thumbnail: false, // 详情页显示原图
+      thumbnail: true, // 详情页轮播图默认显示缩略图，点击全屏查看器可查看原图
       // 使用简单的灰色背景作为占位，避免闪烁
       placeholder: (context) =>
           Container(color: appColors?.cardBackground ?? Colors.grey[100]),

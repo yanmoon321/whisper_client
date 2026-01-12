@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:whisper_client/features/files/widgets/common/file_cached_image.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/file_node.dart';
 import '../../utils/file_format_utils.dart';
@@ -144,15 +145,36 @@ class FileList extends StatelessWidget {
       );
     }
 
+    if (item.type == FileType.image) {
+      return SizedBox(
+        width: 72.w,
+        height: 60.h,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8.r),
+          child: FileCachedImage(
+            file: item,
+            thumbnail: true,
+            fit: BoxFit.cover,
+            placeholder: _buildDefaultFileIcon(item),
+            errorWidget: _buildDefaultFileIcon(item),
+          ),
+        ),
+      );
+    }
+
     // 使用共享工具类获取文件图标
-    final (iconData, iconColor) = FileFormatUtils.getFileIcon(item.name);
     return SizedBox(
       width: 72.w,
       height: 60.h,
       child: Center(
-        child: Icon(iconData, size: 48.r, color: iconColor),
+        child: _buildDefaultFileIcon(item),
       ),
     );
+  }
+
+  Widget _buildDefaultFileIcon(FileNode item) {
+    final (iconData, iconColor) = FileFormatUtils.getFileIcon(item.name);
+    return Icon(iconData, size: 48.r, color: iconColor);
   }
 
   /// 构建三个点菜单按钮

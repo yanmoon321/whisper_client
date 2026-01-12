@@ -1,6 +1,8 @@
-import 'dart:typed_data';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:dotted_border/dotted_border.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/post_attachment.dart';
 
@@ -11,7 +13,7 @@ import '../../models/post_attachment.dart';
 /// - 6.5: 文档显示文件类型图标
 /// - 6.6: 显示删除按钮
 /// - 6.7: 点击删除按钮移除媒体
-/// - 6.8: 显示添加按钮
+/// - 6.8: 显示添加按钮（虚线样式，常驻）
 /// - 6.9: 点击添加按钮打开文件选择器
 class MediaThumbnailList extends StatelessWidget {
   /// 媒体项列表
@@ -42,11 +44,7 @@ class MediaThumbnailList extends StatelessWidget {
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
 
-    // 如果没有媒体项，不显示列表
-    if (items.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
+    // 始终显示列表（至少有添加按钮）
     return SizedBox(
       height: 160.h,
       child: ListView.separated(
@@ -55,7 +53,7 @@ class MediaThumbnailList extends StatelessWidget {
         separatorBuilder: (context, index) => SizedBox(width: 16.w),
         itemBuilder: (context, index) {
           if (index == items.length) {
-            // 添加按钮
+            // 添加按钮（虚线样式）
             return _buildAddButton(appColors);
           }
           // 媒体缩略图
@@ -72,6 +70,9 @@ class MediaThumbnailList extends StatelessWidget {
   }
 
   /// 构建缩略图项
+  ///
+  /// 使用 fullPath 作为 key，确保删除/添加时不会导致其他项重建闪烁
+  /// 使用 RepaintBoundary 隔离重绘，避免列表变化时所有项都重绘
   Widget _buildThumbnailItem(
     BuildContext context,
     AppColors? appColors,
@@ -79,55 +80,72 @@ class MediaThumbnailList extends StatelessWidget {
     int index, {
     bool isSelected = false,
   }) {
-    return GestureDetector(
-      onTap: () => onItemTap(index),
-      child: Stack(
-        children: [
-          // 缩略图容器
-          Container(
-            width: 160.w,
-            height: 160.h,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16.r),
-              border: Border.all(
-                color: isSelected
-                    ? (appColors?.primaryBlue ?? Colors.blue)
-                    : (appColors?.dividerColor ?? Colors.grey[300]!),
-                width: isSelected ? 4 : 2,
+    return RepaintBoundary(
+      key: ValueKey('thumbnail_${item.fullPath}'),
+      child: GestureDetector(
+        onTap: () => onItemTap(index),
+        child: SizedBox(
+          width: 160.w,
+          height: 160.h,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 图片容器（固定大小）
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16.r),
+                  child: _buildThumbnailContent(item, appColors),
+                ),
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14.r),
-              child: _buildThumbnailContent(item, appColors),
-            ),
+              // 选中边框（覆盖在图片上方，使用 IgnorePointer 不影响点击）
+              // 边框圆角 = 图片圆角 + 边框偏移量，确保边框角和图片角贴合
+              if (isSelected)
+                Positioned(
+                  left: -2,
+                  top: -2,
+                  right: -2,
+                  bottom: -2,
+                  child: IgnorePointer(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16.r + 2),
+                        border: Border.all(
+                          color: appColors?.primaryBlue ?? Colors.blue,
+                          width: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              // 删除按钮
+              Positioned(
+                top: 8.h,
+                right: 8.w,
+                child: _buildDeleteButton(appColors, index),
+              ),
+              // 封面标识
+              if (isSelected)
+                Positioned(
+                  bottom: 8.h,
+                  left: 8.w,
+                  child: _buildCoverBadge(appColors),
+                ),
+              // 媒体类型指示器
+              if (item.mediaType == MediaType.video)
+                Positioned(
+                  bottom: 8.h,
+                  right: 8.w,
+                  child: _buildVideoIndicator(appColors),
+                ),
+              if (item.mediaType == MediaType.audio)
+                Positioned(
+                  bottom: 8.h,
+                  right: 8.w,
+                  child: _buildAudioIndicator(appColors),
+                ),
+            ],
           ),
-          // 删除按钮
-          Positioned(
-            top: 8.h,
-            right: 8.w,
-            child: _buildDeleteButton(appColors, index),
-          ),
-          // 封面标识
-          if (isSelected)
-            Positioned(
-              bottom: 8.h,
-              left: 8.w,
-              child: _buildCoverBadge(appColors),
-            ),
-          // 媒体类型指示器
-          if (item.mediaType == MediaType.video)
-            Positioned(
-              bottom: 8.h,
-              right: 8.w,
-              child: _buildVideoIndicator(appColors),
-            ),
-          if (item.mediaType == MediaType.audio)
-            Positioned(
-              bottom: 8.h,
-              right: 8.w,
-              child: _buildAudioIndicator(appColors),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -148,23 +166,48 @@ class MediaThumbnailList extends StatelessWidget {
 
   /// 构建图片缩略图
   ///
-  /// 优先使用已下载的 thumbnailData 显示原图
+  /// 显示优先级：
+  /// 1. 本地文件路径（localFilePath）- 本地上传的图片直接从文件读取
+  /// 2. 已下载的 thumbnailData - NAS 图片下载后的缓存
+  /// 3. 加载中状态
   Widget _buildImageThumbnail(PostAttachment item, AppColors? appColors) {
-    // 优先使用已下载的图片数据
-    if (item.thumbnailData != null && item.thumbnailData!.isNotEmpty) {
-      return Image.memory(
-        Uint8List.fromList(item.thumbnailData!),
+    // 1. 本地图片：直接从文件路径显示
+    final localPath = item.localFilePath;
+    if (localPath != null && localPath.isNotEmpty) {
+      return Image.file(
+        File(localPath),
+        key: ValueKey('local_${item.localFilePath}'),
         fit: BoxFit.cover,
-        cacheWidth: 320,
-        cacheHeight: 320,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+        cacheWidth: 320, // 缓存较小尺寸，减少内存占用
         errorBuilder: (context, error, stackTrace) {
           return _buildErrorThumbnail(appColors);
         },
       );
     }
 
-    // 如果没有下载的数据，显示加载中状态
+    // 2. NAS 图片：使用已下载的图片数据
+    final data = item.thumbnailData;
+    if (data != null && data.isNotEmpty) {
+      return Image.memory(
+        data,
+        key: ValueKey('img_${item.fullPath}'),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+        cacheWidth: 320, // 缓存较小尺寸，减少内存占用
+        errorBuilder: (context, error, stackTrace) {
+          return _buildErrorThumbnail(appColors);
+        },
+      );
+    }
+
+    // 3. 如果没有数据，显示加载中状态
     return Container(
+      key: ValueKey('loading_${item.fullPath}'),
       color: appColors?.cardBackground,
       child: Center(
         child: Column(
@@ -338,24 +381,27 @@ class MediaThumbnailList extends StatelessWidget {
     );
   }
 
-  /// 构建添加按钮
+  /// 构建添加按钮（虚线样式）
   /// 满足需求 6.8, 6.9
   Widget _buildAddButton(AppColors? appColors) {
     return GestureDetector(
       onTap: onAddTap,
-      child: Container(
-        width: 160.w,
-        height: 160.h,
-        decoration: BoxDecoration(
-          color: appColors?.cardBackground ?? Colors.grey[100],
-          borderRadius: BorderRadius.circular(16.r),
-          border: Border.all(
-            color: appColors?.dividerColor ?? Colors.grey[300]!,
-            style: BorderStyle.solid,
+      child: DottedBorder(
+        color: appColors?.dividerColor ?? Colors.grey[300]!,
+        strokeWidth: 2,
+        dashPattern: const [6, 3],
+        borderType: BorderType.RRect,
+        radius: Radius.circular(16.r),
+        child: Container(
+          width: 156.w,
+          height: 156.h,
+          decoration: BoxDecoration(
+            color: appColors?.cardBackground ?? Colors.grey[100],
+            borderRadius: BorderRadius.circular(16.r),
           ),
-        ),
-        child: Center(
-          child: Icon(Icons.add, size: 64.r, color: appColors?.hintText),
+          child: Center(
+            child: Icon(Icons.add, size: 64.r, color: appColors?.hintText),
+          ),
         ),
       ),
     );

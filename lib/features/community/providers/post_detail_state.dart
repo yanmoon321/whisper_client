@@ -161,6 +161,17 @@ class PostDetailState {
   List<PostAttachment> get documentAttachments =>
       attachments.where((a) => a.mediaType == MediaType.document).toList();
 
+  /// 获取轮播图附件（仅 carousel 类型，图片/视频）
+  /// 用于 MediaCarousel 组件显示
+  List<PostAttachment> get carouselAttachments => attachments
+      .where((a) => a.usage == AttachmentUsageType.carousel)
+      .toList();
+
+  /// 获取文件附件列表（attach 类型，所有格式）
+  /// 用于附件列表显示，包括图片/视频/文档/音频
+  List<PostAttachment> get fileAttachments =>
+      attachments.where((a) => a.usage == AttachmentUsageType.attach).toList();
+
   /// 获取当前媒体附件
   PostAttachment? get currentAttachment {
     if (currentMediaIndex >= 0 && currentMediaIndex < attachments.length) {

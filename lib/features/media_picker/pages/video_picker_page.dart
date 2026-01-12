@@ -231,10 +231,9 @@ class _VideoPickerPageState extends ConsumerState<VideoPickerPage> {
       '[VideoPickerPage] Upload ${selectedAssets.length} videos to ${widget.uploadPath}',
     );
 
-    // 使用 FileUploadHelper 上传媒体资源
     final currentUsername = ref.read(authProvider).username ?? '';
-    await FileUploadHelper.uploadMediaAssets(
-      context: context,
+
+    FileUploadHelper.uploadMediaAssets(
       ref: ref,
       assets: selectedAssets,
       currentPath: widget.uploadPath,
@@ -244,10 +243,8 @@ class _VideoPickerPageState extends ConsumerState<VideoPickerPage> {
       parentId: widget.parentId,
     );
 
-    // 清空选择状态
     notifier.clearSelection();
 
-    // 返回上一页
     if (context.mounted) {
       context.pop();
     }

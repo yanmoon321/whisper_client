@@ -73,6 +73,7 @@ class Api {
     String? host,
     Object? data,
     Map<String, String>? headers,
+    bool skipConnectionCheck = false,
   }) {
     final rawHost = host ?? hostProvider?.call();
     final targetHost = _sanitizeHost(rawHost);
@@ -85,6 +86,7 @@ class Api {
         if (headers == null || !headers.containsKey('stream-protocol'))
           'stream-protocol': '/wxb_http',
       },
+      extra: {if (skipConnectionCheck) 'skipConnectionCheck': true},
     );
     return dio.post(path, data: data, options: opts);
   }
@@ -134,8 +136,16 @@ class Api {
   //检查是否有超级管理员用户
   ///
   /// POST `/login/checkSuper`
-  Future<Response> checkSuper({String? host}) {
-    return post('/login/checkSuper', host: host);
+  /// [skipConnectionCheck] 是否跳过连接状态检查（用于连接验证场景）
+  Future<Response> checkSuper({
+    String? host,
+    bool skipConnectionCheck = false,
+  }) {
+    return post(
+      '/login/checkSuper',
+      host: host,
+      skipConnectionCheck: skipConnectionCheck,
+    );
   }
 
   /// 管理员注册接口
@@ -337,7 +347,7 @@ class Api {
     required String username,
     required int parentid,
     required String storageName,
-    String filetype = "application/octet-stream",
+    required String mimetype,
     String? host,
   }) {
     return post(
@@ -346,7 +356,8 @@ class Api {
       data: {
         "filename": filename,
         "savepath": savepath,
-        "filetype": filetype,
+        "filetype": "application/octet-stream", // 固定值
+        "mimetype": mimetype,
         "filesize": filesize,
         "totalchunks": totalChunks,
         "chunksize": chunkSize,
@@ -635,6 +646,29 @@ class Api {
 
   // ==================== 社区模块接口 ====================
 
+  /// 上传临时附件（从移动端设备上传）
+  ///
+  /// POST `/posts/uploadTempAttachment`
+  /// Content-Type: multipart/form-data
+  /// 参数：
+  /// - temp_file: 上传的文件（限制大小 10 MiB）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - file_uuid_name: string 临时附件名称（UUID格式，如 "4a267e1e-ef3f-41aa-a61c-1952418257e9.txt"）
+  Future<Response> uploadTempAttachment({
+    required List<int> fileBytes,
+    required String fileName,
+    String? host,
+  }) async {
+    final formData = FormData.fromMap({
+      'temp_file': MultipartFile.fromBytes(fileBytes, filename: fileName),
+    });
+
+    return post('/posts/uploadTempAttachment', host: host, data: formData);
+  }
+
   /// 获取帖子列表
   ///
   /// POST `/posts/getPosts?count={count}&from={from}`
@@ -688,10 +722,14 @@ class Api {
   ///
   /// POST `/posts/createAttachment`
   /// 参数：
-  /// - storage_uuid: 存储空间 UUID（必须）
   /// - username: 用户名称（必须）
-  /// - attachments: 附件信息列表 [{path, file_name, file_type}]
-  /// - temp_post_id: 可选，第二次及以后调用时传入，且这个值不会变
+  /// - attachments: 附件信息列表
+  ///   - source: "local" 或 "nas"
+  ///   - file_uuid_name: 文件 UUID 名称
+  ///   - file_name: 文件名
+  ///   - file_type: MIME 类型
+  ///   - path: 仅 nas 来源需要，格式为 /存储空间uuid/用户名/文件路径
+  /// - temp_post_id: 第一次上传附件之后会返回一个这个temp_post_id，从第二次开始及以后调用时需要传入这个temp_post_id，且这个值不会变，后端会用这个来标识这些附件是属于同一个帖子的
   ///
   /// 返回：
   /// - success: bool 请求是否成功
@@ -699,20 +737,19 @@ class Api {
   /// - ids: integer[] 附件的 ID
   /// - temp_post_id: string 生成的临时 post_id
   Future<Response> createAttachment({
-    required String storageUuid,
     required String username,
     required List<Map<String, dynamic>> attachments,
     String? tempPostId,
     String? host,
   }) {
     final requestData = <String, dynamic>{
-      'storage_uuid': storageUuid,
       'username': username,
       'attachments': attachments,
     };
-    if (tempPostId != null) {
+    if (tempPostId != null && tempPostId.isNotEmpty) {
       requestData['temp_post_id'] = tempPostId;
     }
+    debugPrint('[Api.createAttachment] 实际发送的 JSON: $requestData');
     return post('/posts/createAttachment', host: host, data: requestData);
   }
 
@@ -732,7 +769,8 @@ class Api {
   /// - attachment_cost: 下载附件所需点数（可选）
   /// - post_position: 发布位置（可选）
   /// - tag_ids: 标签ID列表（可选）
-  /// - attachment_ids: 附件ID列表（可选，来自 createAttachment 返回的 ids）
+  /// - attachment_ids: 附件ID列表（可选，来自 createAttachment 返回的 attach_ids）
+  /// - carousel_ids: 轮播图ID列表（可选，来自 createAttachment 返回的 carousel_ids）
   /// - temp_post_id: 临时帖子ID（可选，来自 createAttachment 返回的 temp_post_id）
   ///
   /// 返回：
@@ -753,6 +791,7 @@ class Api {
     String? postPosition,
     List<int>? tagIds,
     List<int>? attachmentIds,
+    List<int>? carouselIds,
     String? tempPostId,
     String? host,
   }) {
@@ -772,6 +811,9 @@ class Api {
     if (tagIds != null && tagIds.isNotEmpty) requestData['tag_ids'] = tagIds;
     if (attachmentIds != null && attachmentIds.isNotEmpty) {
       requestData['attachment_ids'] = attachmentIds;
+    }
+    if (carouselIds != null && carouselIds.isNotEmpty) {
+      requestData['carousel_ids'] = carouselIds;
     }
     if (tempPostId != null) requestData['temp_post_id'] = tempPostId;
 
@@ -805,19 +847,34 @@ class Api {
   /// POST `/comments/createPostComment`
   /// 参数：
   /// - post_id: 帖子ID
+  /// - reply_id: 需要回复的评论ID（可选，为空则是回复帖子，不传此字段）
+  /// - peer_id: 评论者的 PeerID
   /// - username: 评论用户名
   /// - content: 评论内容
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - new_id: string 发表评论的ID
   Future<Response> createComment({
     required String postId,
+    required String peerId,
     required String username,
     required String content,
+    String? replyId,
     String? host,
   }) {
-    return post(
-      '/comments/createPostComment',
-      host: host,
-      data: {'post_id': postId, 'username': username, 'content': content},
-    );
+    final data = <String, dynamic>{
+      'post_id': postId,
+      'peer_id': peerId,
+      'username': username,
+      'content': content,
+    };
+    // 只有当 replyId 有值时才添加到请求体，否则不传此字段
+    if (replyId != null && replyId.isNotEmpty) {
+      data['reply_id'] = replyId;
+    }
+    return post('/comments/createPostComment', host: host, data: data);
   }
 
   /// 修改评论
@@ -838,6 +895,24 @@ class Api {
     );
   }
 
+  /// 删除帖子
+  ///
+  /// POST `/posts/removePosts`
+  /// 参数：
+  /// - ids: 要删除的帖子 ID 列表
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - row_affected: integer 删除的行数
+  Future<Response> removePosts({required List<String> ids, String? host}) {
+    return post(
+      '/posts/removePosts',
+      host: host,
+      data: {'ids': ids},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
   // ==================== 文件下载接口 ====================
 
   /// 下载普通文件/图片（通过 Dio，支持 Relay 模式）
@@ -848,23 +923,34 @@ class Api {
   /// 参数：
   /// - storageUuid: 存储空间 UUID
   /// - postUsername: 用户名
-  /// - path: 相对路径（如 `777/photo.jpg` 或 `/777/photo.jpg`）
+  /// - path: 相对路径（如 `777/file_uuid_name.jpg` ，注意使用file_uuid_name字段获取文件名）
   /// - thumbnail: 是否返回缩略图，默认 true（false 返回原图）
   ///
-  /// 最终 filepath 格式: /storageUuid/postUsername/path
+  /// 最终 filepath 格式: /storageUuid/postUsername/path/file_uuid_name
   ///
   /// 返回：图片的字节数据 (List<int>)，失败返回 null
   Future<List<int>?> downloadNormalFile({
-    required String storageUuid,
-    required String postUsername,
+    String? storageUuid,
+    String? postUsername,
     required String path,
     bool thumbnail = true,
     String? host,
   }) async {
     try {
-      // 拼接完整路径: /storageUuid/postUsername/path
-      final normalizedPath = path.startsWith('/') ? path.substring(1) : path;
-      final filepath = '/$storageUuid/$postUsername/$normalizedPath';
+      String filepath;
+      if (storageUuid != null && postUsername != null) {
+        var normalizedPath = path.startsWith('/') ? path.substring(1) : path;
+
+        // 新增：防止重复带上 storageUuid/postUsername
+        final prefix = '$storageUuid/$postUsername/';
+        if (normalizedPath.startsWith(prefix)) {
+          normalizedPath = normalizedPath.substring(prefix.length);
+        }
+
+        filepath = '/$storageUuid/$postUsername/$normalizedPath';
+      } else {
+        filepath = path;
+      }
 
       debugPrint('[Api] downloadNormalFile: $filepath');
 
@@ -887,5 +973,31 @@ class Api {
       debugPrint('[Api] downloadNormalFile 失败: $e');
       return null;
     }
+  }
+
+  /// 通过缓存 key 下载文件（简化版）
+  ///
+  /// 缓存 key 格式: `storageUuid/username/path/to/file`
+  ///
+  /// 这是 [downloadNormalFile] 的便捷方法，适用于从缓存 key 直接下载的场景
+  ///
+  /// 示例：
+  /// ```dart
+  /// final data = await api.downloadByKey(
+  ///   'uuid-123/suzy/777/photo.png',
+  ///   thumbnail: false,
+  /// );
+  /// ```
+  Future<List<int>?> downloadByKey(
+    String cacheKey, {
+    bool thumbnail = true,
+    String? host,
+  }) {
+    // 直接使用完整路径模式，path 参数会被原样使用
+    return downloadNormalFile(
+      path: '/$cacheKey',
+      thumbnail: thumbnail,
+      host: host,
+    );
   }
 }

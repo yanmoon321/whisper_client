@@ -26,8 +26,8 @@ android {
         applicationId = "com.whisper.client"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = 29  // 降低目标版本以获得旧版存储权限弹窗
+        minSdk = 28  // nasapp.aar 需要 API 28+
+        targetSdk = 34  // Android 14，使用新的细粒度媒体权限
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }

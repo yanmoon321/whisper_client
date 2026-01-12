@@ -29,6 +29,7 @@ import '../services/transfer_manager.dart';
 import '../models/transfer_task.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/connection_provider.dart';
+import '../../../core/providers/connection/connection_state_extension.dart';
 import '../data/repositories/file_repository.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../../../core/utils/error_handler.dart';
@@ -110,23 +111,30 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
       NasBridge.dirTree ?? [],
     );
 
-    // 如果从目录树获取不到存储空间，从接口获取
+    // 如果从目录树获取不到存储空间，且当前已连接，再从接口获取
     if (vols.isEmpty) {
-      try {
-        final api = ref.read(connectionProvider.notifier).api;
-        final res = await api.getStorageInfo();
-        final jb = api.jsonOrNull<Map<String, dynamic>>(res);
-        if ((res.statusCode ?? 0) == 200 && jb != null && jb['data'] is List) {
-          final storages = (jb['data'] as List).cast<Map<String, dynamic>>();
-          if (storages.isNotEmpty) {
-            vols = storages;
-            debugPrint(
-              '[FileManagementPage] initStorage: got ${vols.length} volumes from API',
-            );
+      final connectionState = ref.read(connectionProvider);
+      if (!connectionState.isConnected) {
+        debugPrint('[FileManagementPage] 未连接 NAS，跳过从接口获取存储空间（避免启动时打 NAS 接口）');
+      } else {
+        try {
+          final api = ref.read(connectionProvider.notifier).api;
+          final res = await api.getStorageInfo();
+          final jb = api.jsonOrNull<Map<String, dynamic>>(res);
+          if ((res.statusCode ?? 0) == 200 &&
+              jb != null &&
+              jb['data'] is List) {
+            final storages = (jb['data'] as List).cast<Map<String, dynamic>>();
+            if (storages.isNotEmpty) {
+              vols = storages;
+              debugPrint(
+                '[FileManagementPage] initStorage: got ${vols.length} volumes from API',
+              );
+            }
           }
+        } catch (e) {
+          debugPrint('[FileManagementPage] initStorage: API error: $e');
         }
-      } catch (e) {
-        debugPrint('[FileManagementPage] initStorage: API error: $e');
       }
     }
 
@@ -201,6 +209,10 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
     await ref.read(fileBrowserProvider.notifier).refreshDirTree();
   }
 
+  Future<void> _reloadFromCache() async {
+    await ref.read(fileBrowserProvider.notifier).reloadCurrentDirectory();
+  }
+
   Future<void> _deleteSelected() async {
     final state = ref.read(fileBrowserProvider);
     if (state.selectedIds.isEmpty) return;
@@ -245,13 +257,24 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 监听 FileBrowserProvider 状态
-    final browserState = ref.watch(fileBrowserProvider);
-    final isSelectionMode = browserState.isSelectionMode;
-    final selectedIds = browserState.selectedIds;
-    final nodes = browserState.nodes;
-    final isLoading = browserState.isLoading;
-    final isGridMode = browserState.isGridMode;
+    // 使用 select 精确监听需要的字段，减少不必要的重建
+    final isSelectionMode = ref.watch(
+      fileBrowserProvider.select((s) => s.isSelectionMode),
+    );
+    final selectedIds = ref.watch(
+      fileBrowserProvider.select((s) => s.selectedIds),
+    );
+    final nodes = ref.watch(fileBrowserProvider.select((s) => s.nodes));
+    final isLoading = ref.watch(fileBrowserProvider.select((s) => s.isLoading));
+    final isGridMode = ref.watch(
+      fileBrowserProvider.select((s) => s.isGridMode),
+    );
+    final sortConfig = ref.watch(
+      fileBrowserProvider.select((s) => s.sortConfig),
+    );
+    final currentPath = ref.watch(
+      fileBrowserProvider.select((s) => s.currentPath),
+    );
 
     // 监听连接状态变化
     ref.listen<ConnectionState>(connectionProvider, _onConnectionStatusChanged);
@@ -281,11 +304,11 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
       for (final task in next) {
         if (task.status == TransferStatus.completed &&
             !prevCompleted.contains(task.id)) {
-          if (task.targetPath == browserState.currentPath ||
-              task.targetPath == browserState.currentPath.substring(1) ||
-              task.targetPath.isEmpty && browserState.currentPath == '/') {
+          if (task.targetPath == currentPath ||
+              task.targetPath == currentPath.substring(1) ||
+              task.targetPath.isEmpty && currentPath == '/') {
             debugPrint('[FileManagementPage] 更新成功，刷新...');
-            _refreshDirTree();
+            _reloadFromCache();
             break;
           }
         }
@@ -363,7 +386,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
                             _enterSelectionMode(null);
                           }
                         },
-                        sortConfig: browserState.sortConfig,
+                        sortConfig: sortConfig,
                         onSortChanged: (config) {
                           ref
                               .read(fileBrowserProvider.notifier)
@@ -661,7 +684,11 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
           storages = ((jb['data'] as List?) ?? const <dynamic>[])
               .cast<Map<String, dynamic>>();
         }
-      } catch (_) {}
+      } catch (e) {
+        // 网络请求失败（DioFactory 已统一提示），直接返回
+        debugPrint('[FileManagementPage] _openCreateSheet: API error: $e');
+        return;
+      }
 
       debugPrint(
         '[FileManagementPage] _openCreateSheet: ${storages.length} storages found',

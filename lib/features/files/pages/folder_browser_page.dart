@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:whisper_client/features/files/widgets/detail/file_fullscreen_image_viewer.dart';
 import '../../../core/theme/app_colors.dart';
 
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -80,8 +81,9 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
   // 获取 Provider 状态
   FileRepository get _repository => ref.read(fileRepositoryProvider);
 
-  // 视图模式从 Provider 获取，与文件管理页面同步
-  bool get _isGridMode => ref.watch(fileBrowserProvider).isGridMode;
+  // 视图模式使用 select 精确监听，与文件管理页面同步
+  bool get _isGridMode =>
+      ref.watch(fileBrowserProvider.select((s) => s.isGridMode));
 
   // 本地选择状态 - 不影响全局 Provider 的节点列表
   bool _isSelectionMode = false;
@@ -323,6 +325,19 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
       return;
     }
     if (!node.isDirectory) {
+      if (node.type == FileType.image) {
+        final images = _nodes.where((n) => n.type == FileType.image).toList();
+        final initialIndex = images.indexWhere((n) => n.nodeid == node.nodeid);
+        if (initialIndex != -1) {
+          FileFullscreenImageViewer.show(
+            context,
+            files: images,
+            initialIndex: initialIndex,
+          );
+          return;
+        }
+      }
+
       FileDetailSheet.show(context, node);
       return;
     }
@@ -452,7 +467,7 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
             debugPrint(
               '[FolderBrowser] Upload completed for current path, refreshing...',
             );
-            _refreshDirTree();
+            _rebuildFromCache();
             break; // Only need to refresh once per batch
           }
         }
@@ -510,7 +525,9 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
                   _enterSelectionMode();
                 }
               },
-              sortConfig: ref.watch(fileBrowserProvider).sortConfig,
+              sortConfig: ref.watch(
+                fileBrowserProvider.select((s) => s.sortConfig),
+              ),
               onSortChanged: (config) {
                 ref.read(fileBrowserProvider.notifier).setSortConfig(config);
                 _rebuildFromCache();

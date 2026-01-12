@@ -59,7 +59,7 @@ class AppBarActions extends StatelessWidget {
 }
 
 /// 单个图标按钮（内部使用）
-class _AppBarIconButton extends StatelessWidget {
+class _AppBarIconButton extends StatefulWidget {
   final String? svgAsset;
   final IconData? icon;
   final VoidCallback onTap;
@@ -73,26 +73,43 @@ class _AppBarIconButton extends StatelessWidget {
   });
 
   @override
+  State<_AppBarIconButton> createState() => _AppBarIconButtonState();
+}
+
+class _AppBarIconButtonState extends State<_AppBarIconButton> {
+  bool _isNavigating = false;
+
+  void _handleTap() {
+    if (_isNavigating) return;
+    _isNavigating = true;
+    widget.onTap();
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      _isNavigating = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
-    final iconSize = size ?? 56.r;
+    final iconSize = widget.size ?? 56.r;
     final iconColor = appColors?.iconColor ?? Colors.black;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
         customBorder: const CircleBorder(),
-        onTap: onTap,
+        onTap: _handleTap,
         child: Padding(
           padding: EdgeInsets.all(12.r),
-          child: svgAsset != null
+          child: widget.svgAsset != null
               ? SvgPicture.asset(
-                  svgAsset!,
+                  widget.svgAsset!,
                   width: iconSize,
                   height: iconSize,
                   colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
                 )
-              : Icon(icon, size: iconSize, color: iconColor),
+              : Icon(widget.icon, size: iconSize, color: iconColor),
         ),
       ),
     );

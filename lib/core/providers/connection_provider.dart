@@ -220,6 +220,22 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   /// 用于延迟发送 Toast，避免状态快速变化时刷屏
   Timer? _toastTimer;
 
+  /// 心跳检测定时器
+  /// 定期检查连接是否仍然有效，及时发现 NAS/中继断开
+  Timer? _heartbeatTimer;
+
+  /// 心跳检测间隔（默认 15 秒，更快检测断开）
+  static const _heartbeatInterval = Duration(seconds: 15);
+
+  /// 心跳检测超时时间
+  static const _heartbeatTimeout = Duration(seconds: 8);
+
+  /// 连续心跳失败次数
+  int _heartbeatFailCount = 0;
+
+  /// 心跳失败阈值（连续失败 1 次即判定为断开，更快响应）
+  static const _heartbeatFailThreshold = 1;
+
   /// 断网提示抑制截止时间
   /// 在此时间之前不弹出断网提示，用于切网场景
   /// 切网时会短暂出现 disconnected 状态，但不应该提示用户
@@ -263,6 +279,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 初始化自动重连管理器
     _autoReconnectManager = AutoReconnectManager(
       debugLabel: 'ConnectionNotifier',
+      maxAttempts: 3,
     );
 
     // 配置 DioFactory
@@ -302,11 +319,15 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   Future<void> _onLoginSuccess(String username) async {
     debugPrint('[ConnectionNotifier] 处理登录成功事件，用户: $username');
 
-    // 1. 刷新目录树
-    await refreshDirTree(username: username);
+    // 1. 先尝试建立连接
+    await checkConnection();
 
-    // 2. 触发连接检查
-    checkConnection();
+    // 2. 仅在已成功建立连接后再刷新目录树
+    if (state.isConnected) {
+      await refreshDirTree(username: username);
+    } else {
+      debugPrint('[ConnectionNotifier] 登录后连接未成功，跳过刷新目录树（避免未连上 NAS 时打接口）');
+    }
   }
 
   /// 处理登出事件
@@ -407,22 +428,25 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   Future<void> onLogout() async {
     debugPrint('[ConnectionNotifier] 执行登出清理');
 
-    // 1. 断开连接管理器
+    // 1. 停止心跳检测
+    _stopHeartbeat();
+
+    // 2. 断开连接管理器
     await _connectionManager.disconnect();
     debugPrint('[ConnectionNotifier] 连接已断开');
 
-    // 2. 清除目录树缓存（包括本地存储）
+    // 3. 清除目录树缓存（包括本地存储）
     await NasBridge.clearDirTreeCache();
     debugPrint('[ConnectionNotifier] 目录树缓存已清除');
 
-    // 3. 重置连接状态
+    // 4. 重置连接状态
     _setStatus(ConnectionStatus.disconnected);
 
-    // 4. 取消防抖定时器
+    // 5. 取消防抖定时器
     _debounceTimer?.cancel();
     _debounceTimer = null;
 
-    // 5. 停止自动重连并重置延迟
+    // 6. 停止自动重连并重置延迟
     _autoReconnectManager.reset();
 
     // 注意：保持 GoHost 运行（不调用 NasBridge.dispose()）
@@ -437,7 +461,9 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     DioFactory.setBackgroundState(true);
     // 停止自动重连定时器
     _autoReconnectManager.stop();
-    debugPrint('[ConnectionNotifier] App 进入后台，暂停自动连接和网络重试');
+    // 停止心跳检测（后台不需要检测）
+    _stopHeartbeat();
+    debugPrint('[ConnectionNotifier] App 进入后台，暂停自动连接、网络重试和心跳检测');
   }
 
   /// 通知 App 恢复前台
@@ -447,6 +473,11 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 同步更新 DioFactory 的后台状态，恢复自动重试
     DioFactory.setBackgroundState(false);
     debugPrint('[ConnectionNotifier] App 恢复前台');
+
+    // 如果当前已连接，恢复心跳检测
+    if (state.isConnected) {
+      _startHeartbeat();
+    }
 
     // 如果当前未连接且已登录，立即尝试一次连接
     if (state.status == ConnectionStatus.disconnected && _isAuthenticated()) {
@@ -514,22 +545,31 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
         // 同时直接调用 AuthProvider 的处理方法
         ref.read(authProvider.notifier).handleUnauthorized();
       },
-      onConnectionError: () async {
-        debugPrint('[ConnectionNotifier] onConnectionError 触发，尝试重新连接...');
-        // 执行完整的重连流程
-        final result = await _doConnect(ConnectType.auto, forceReconnect: true);
-        if (result.success) {
-          debugPrint('[ConnectionNotifier] 重连成功: ${result.status}');
-          // 重置 DioFactory 的重试状态
-          DioFactory.resetRetryState();
-        } else {
-          debugPrint('[ConnectionNotifier] 重连失败: ${result.error}');
-          // 重连失败，抛出异常让 DioFactory 知道不要重试请求
-          throw Exception('重连失败');
+      onConnectionError: (type) async {
+        debugPrint('[ConnectionNotifier] onConnectionError: $type');
+        if (state.isConnected) {
+          state = state.copyWith(
+            failureReason: ConnectionFailureReason.nasOffline,
+            failureDetail: 'dio_error_$type',
+          );
+          _setStatus(ConnectionStatus.disconnected);
+          _startAutoReconnect(
+            failureReason: ConnectionFailureReason.nasOffline,
+          );
         }
       },
       debugLabel: 'ConnectionNotifier:Dio',
     );
+
+    // 注册连接状态检查器，供 DioFactory 在请求前检查
+    // connecting 状态时也允许请求通过，避免 App 启动时的请求被拦截
+    DioFactory.setConnectionChecker(
+      () => state.isConnected || state.status == ConnectionStatus.connecting,
+    );
+
+    // 启动初始化窗口，App 启动时 5 秒内不拦截请求
+    DioFactory.startInitWindow();
+
     // 设置默认 BaseUrl
     DioFactory.setBaseUrl('http://127.0.0.1:${NasBridge.proxyPort}/');
   }
@@ -881,12 +921,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
       return;
     }
 
-    // 从连接到断开（真正断网）
-    // 包括：connectedLan/connectedRelay → disconnected
-    // 以及：connecting → disconnected（连接过程中断网）
     if ((oldStatus == ConnectionStatus.connectedLan ||
-            oldStatus == ConnectionStatus.connectedRelay ||
-            oldStatus == ConnectionStatus.connecting) &&
+            oldStatus == ConnectionStatus.connectedRelay) &&
         newStatus == ConnectionStatus.disconnected) {
       // 使用 failureReason 获取精确的 Toast 文案（满足需求 6.1-6.5）
       final message = _getToastMessageForReason(state.failureReason);
@@ -1113,7 +1149,11 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 连接成功时清除失败原因（满足需求 7.3）
     state = state.copyWith(clearFailureReason: true);
     DioFactory.resetRetryState();
+    // 结束初始化窗口
+    DioFactory.endInitWindow();
     _autoReconnectManager.reset();
+    // 启动心跳检测
+    _startHeartbeat();
     return ConnectionResult.success(status);
   }
 
@@ -1126,6 +1166,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     ConnectionFailureReason? failureReason,
     String? failureDetail,
   }) {
+    // 停止心跳检测
+    _stopHeartbeat();
     _stopProxySafe();
     _setStatus(ConnectionStatus.disconnected);
 
@@ -1158,6 +1200,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
 
       final parsed = _api.jsonOrNull<List>(resDirs);
 
+      debugPrint('$resDirs');
+
       final arr = (parsed ?? const <dynamic>[]).cast<Map<String, dynamic>>();
 
       // 缓存到NasBridge（同时持久化到本地存储）
@@ -1177,8 +1221,109 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     _debounceTimer = null;
     _toastTimer?.cancel();
     _toastTimer = null;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     _autoReconnectManager.dispose();
     _unauthorizedController.close();
     debugPrint('[ConnectionNotifier] 清理完成');
+  }
+
+  // ============================================================================
+  // 心跳检测方法
+  // ============================================================================
+
+  /// 启动心跳检测
+  /// 定期检查连接是否仍然有效，及时发现 NAS/中继断开
+  void _startHeartbeat() {
+    // 先停止已有的心跳
+    _stopHeartbeat();
+
+    // 重置失败计数
+    _heartbeatFailCount = 0;
+
+    debugPrint(
+      '[ConnectionNotifier] 启动心跳检测，间隔: ${_heartbeatInterval.inSeconds}s',
+    );
+
+    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) {
+      _performHeartbeat();
+    });
+  }
+
+  /// 停止心跳检测
+  void _stopHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _heartbeatFailCount = 0;
+  }
+
+  void _handleHeartbeatFailure(Object error) {
+    _heartbeatFailCount++;
+    debugPrint(
+      '[ConnectionNotifier] 心跳检测失败: $error ($_heartbeatFailCount/$_heartbeatFailThreshold)',
+    );
+    if (_heartbeatFailCount >= _heartbeatFailThreshold) {
+      debugPrint('[ConnectionNotifier] 心跳检测连续失败，判定连接已断开');
+      _onHeartbeatFailed();
+    }
+  }
+
+  /// 执行一次心跳检测
+  Future<void> _performHeartbeat() async {
+    // 后台状态下不进行心跳检测
+    if (_isInBackground) {
+      debugPrint('[ConnectionNotifier] App 在后台，跳过心跳检测');
+      return;
+    }
+
+    // 未连接状态下不进行心跳检测
+    if (!state.isConnected) {
+      debugPrint('[ConnectionNotifier] 未连接，停止心跳检测');
+      _stopHeartbeat();
+      return;
+    }
+
+    // 正在连接中，跳过本次心跳
+    if (_isConnecting) {
+      debugPrint('[ConnectionNotifier] 正在连接中，跳过心跳检测');
+      return;
+    }
+
+    debugPrint('[ConnectionNotifier] 执行心跳检测...');
+
+    try {
+      final isAlive = await _connectionManager.verifyCurrent().timeout(
+        _heartbeatTimeout,
+        onTimeout: () => false,
+      );
+
+      if (isAlive) {
+        _heartbeatFailCount = 0;
+        debugPrint('[ConnectionNotifier] 心跳检测成功');
+      } else {
+        _handleHeartbeatFailure('verify=false');
+      }
+    } catch (e) {
+      _handleHeartbeatFailure(e);
+    }
+  }
+
+  /// 心跳失败处理
+  void _onHeartbeatFailed() {
+    // 停止心跳
+    _stopHeartbeat();
+
+    // 更新状态为断开
+    final previousStatus = state.status;
+    state = state.copyWith(
+      failureReason: ConnectionFailureReason.nasOffline,
+      failureDetail: 'heartbeat_failed',
+    );
+    _setStatus(ConnectionStatus.disconnected);
+
+    debugPrint('[ConnectionNotifier] 心跳失败，状态从 $previousStatus 变为 disconnected');
+
+    // 启动自动重连
+    _startAutoReconnect(failureReason: ConnectionFailureReason.nasOffline);
   }
 }

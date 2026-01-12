@@ -8,32 +8,11 @@ import '../models/app_tool_item.dart';
 ///
 /// 每个项目渲染为 SVG 图标和标签，并响应点击事件。
 /// 用于 UserCenterPage 显示文件管理、下载等应用入口。
-class AppToolsGrid extends StatefulWidget {
+class AppToolsGrid extends StatelessWidget {
   /// 要在网格中显示的应用工具项列表
   final List<AppToolItem> apps;
 
   const AppToolsGrid({super.key, required this.apps});
-
-  @override
-  State<AppToolsGrid> createState() => _AppToolsGridState();
-}
-
-class _AppToolsGridState extends State<AppToolsGrid> {
-  /// 防抖标记，防止重复点击
-  bool _isNavigating = false;
-
-  /// 带防抖的点击处理
-  void _handleTap(VoidCallback? onTap) {
-    if (_isNavigating || onTap == null) return;
-    _isNavigating = true;
-    onTap();
-    // 500ms 后重置，允许下次点击
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (mounted) {
-        _isNavigating = false;
-      }
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +33,7 @@ class _AppToolsGridState extends State<AppToolsGrid> {
           ),
         ],
       ),
-      child: widget.apps.isEmpty
+      child: apps.isEmpty
           ? _buildEmptyState(appColors)
           : GridView.builder(
               shrinkWrap: true,
@@ -65,19 +44,63 @@ class _AppToolsGridState extends State<AppToolsGrid> {
                 crossAxisSpacing: 24.w,
                 childAspectRatio: 0.8,
               ),
-              itemCount: widget.apps.length,
+              itemCount: apps.length,
               itemBuilder: (context, index) {
-                final app = widget.apps[index];
-                return _buildAppItem(app, appColors);
+                final app = apps[index];
+                return _AppToolItem(app: app, appColors: appColors);
               },
             ),
     );
   }
 
-  /// 构建单个应用项，包含 SVG 图标和标签
-  Widget _buildAppItem(AppToolItem app, AppColors? appColors) {
+  /// 当没有应用时构建空状态
+  Widget _buildEmptyState(AppColors? appColors) {
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: 40.h),
+        child: Text(
+          '暂无应用',
+          style: TextStyle(
+            fontSize: 26.sp,
+            color: appColors?.explainTextColor ?? const Color(0xFF6C737E),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 单个应用项，包含 SVG 图标和标签，内部处理轻量防抖
+class _AppToolItem extends StatefulWidget {
+  final AppToolItem app;
+  final AppColors? appColors;
+
+  const _AppToolItem({required this.app, required this.appColors});
+
+  @override
+  State<_AppToolItem> createState() => _AppToolItemState();
+}
+
+class _AppToolItemState extends State<_AppToolItem> {
+  bool _isNavigating = false;
+
+  void _handleTap() {
+    if (_isNavigating) return;
+    _isNavigating = true;
+    widget.app.onTap();
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      _isNavigating = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final appColors = widget.appColors;
+
     return GestureDetector(
-      onTap: () => _handleTap(app.onTap),
+      onTap: _handleTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -97,22 +120,6 @@ class _AppToolsGridState extends State<AppToolsGrid> {
             overflow: TextOverflow.ellipsis,
           ),
         ],
-      ),
-    );
-  }
-
-  /// 当没有应用时构建空状态
-  Widget _buildEmptyState(AppColors? appColors) {
-    return Center(
-      child: Padding(
-        padding: EdgeInsets.symmetric(vertical: 40.h),
-        child: Text(
-          '暂无应用',
-          style: TextStyle(
-            fontSize: 26.sp,
-            color: appColors?.explainTextColor ?? const Color(0xFF6C737E),
-          ),
-        ),
       ),
     );
   }

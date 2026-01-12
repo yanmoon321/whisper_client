@@ -61,10 +61,34 @@ enum PostType {
   String toJson() => name;
 }
 
+/// 帖子附件简要信息（来自 getPosts 接口）
+class PostAttachmentBrief {
+  /// 文件名
+  final String name;
+
+  /// 文件 MIME 类型
+  final String type;
+
+  const PostAttachmentBrief({required this.name, required this.type});
+
+  factory PostAttachmentBrief.fromJson(Map<String, dynamic> json) {
+    return PostAttachmentBrief(
+      name: json['name']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'name': name, 'type': type};
+}
+
 /// 帖子模型 - 匹配后端API返回格式
 class Post {
   final String id;
   final String postUsername;
+
+  /// 用户 UUID
+  final String? postUserUuid;
+
   final DateTime createdAt;
   final DateTime? updatedAt;
   final PostVisibility privilege;
@@ -88,6 +112,9 @@ class Post {
   /// 封面图高度（像素）
   final int? coverHeight;
 
+  /// 附件简要信息列表（来自 getPosts 接口）
+  final List<PostAttachmentBrief> attachments;
+
   // 前端扩展字段
   final String? authorAvatar;
   final PostType type;
@@ -98,6 +125,7 @@ class Post {
     required this.id,
     required this.postUsername,
     required this.createdAt,
+    this.postUserUuid,
     this.updatedAt,
     this.privilege = PostVisibility.public,
     this.content = '',
@@ -113,6 +141,7 @@ class Post {
     this.storageUuid,
     this.coverWidth,
     this.coverHeight,
+    this.attachments = const [],
     this.authorAvatar,
     this.type = PostType.post,
     this.duration,
@@ -134,6 +163,7 @@ class Post {
     return Post(
       id: json['id']?.toString() ?? '',
       postUsername: json['post_username']?.toString() ?? '',
+      postUserUuid: json['post_user_uuid']?.toString(),
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
@@ -166,6 +196,7 @@ class Post {
       coverHeight: json['cover_height'] is int
           ? json['cover_height']
           : int.tryParse(json['cover_height']?.toString() ?? ''),
+      attachments: _parseAttachments(json['attachments']),
       authorAvatar: json['author_avatar']?.toString(),
       type: PostType.fromString(json['type']?.toString()),
       duration: json['duration']?.toString(),
@@ -173,6 +204,17 @@ class Post {
           ? json['price']
           : int.tryParse(json['price']?.toString() ?? ''),
     );
+  }
+
+  static List<PostAttachmentBrief> _parseAttachments(dynamic attachments) {
+    if (attachments == null) return [];
+    if (attachments is List) {
+      return attachments
+          .whereType<Map<String, dynamic>>()
+          .map((e) => PostAttachmentBrief.fromJson(e))
+          .toList();
+    }
+    return [];
   }
 
   static List<String> _parseTags(dynamic tags) {
@@ -194,6 +236,7 @@ class Post {
     return {
       'id': id,
       'post_username': postUsername,
+      'post_user_uuid': postUserUuid,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt?.toIso8601String(),
       'privilege': privilege.toJson(),
@@ -210,6 +253,7 @@ class Post {
       'storage_uuid': storageUuid,
       'cover_width': coverWidth,
       'cover_height': coverHeight,
+      'attachments': attachments.map((e) => e.toJson()).toList(),
       'author_avatar': authorAvatar,
       'type': type.toJson(),
       'duration': duration,
@@ -220,6 +264,7 @@ class Post {
   Post copyWith({
     String? id,
     String? postUsername,
+    String? postUserUuid,
     DateTime? createdAt,
     DateTime? updatedAt,
     PostVisibility? privilege,
@@ -236,6 +281,7 @@ class Post {
     String? storageUuid,
     int? coverWidth,
     int? coverHeight,
+    List<PostAttachmentBrief>? attachments,
     String? authorAvatar,
     PostType? type,
     String? duration,
@@ -244,6 +290,7 @@ class Post {
     return Post(
       id: id ?? this.id,
       postUsername: postUsername ?? this.postUsername,
+      postUserUuid: postUserUuid ?? this.postUserUuid,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       privilege: privilege ?? this.privilege,
@@ -260,6 +307,7 @@ class Post {
       storageUuid: storageUuid ?? this.storageUuid,
       coverWidth: coverWidth ?? this.coverWidth,
       coverHeight: coverHeight ?? this.coverHeight,
+      attachments: attachments ?? this.attachments,
       authorAvatar: authorAvatar ?? this.authorAvatar,
       type: type ?? this.type,
       duration: duration ?? this.duration,

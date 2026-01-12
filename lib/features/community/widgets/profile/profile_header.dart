@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../../providers/user_profile_state.dart';
 
 /// 个人主页头部组件
@@ -93,37 +92,14 @@ class ProfileHeader extends StatelessWidget {
         child: SizedBox(
           width: 144.r,
           height: 144.r,
-          child: profile.avatar != null && profile.avatar!.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: profile.avatar!,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 288,
-                  memCacheHeight: 288,
-                  placeholder: (context, url) => Container(
-                    color: Colors.white.withValues(alpha: 0.08),
-                    child: Icon(
-                      Icons.person,
-                      size: 72.r,
-                      color: Colors.white.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => Container(
-                    color: Colors.white.withValues(alpha: 0.08),
-                    child: Icon(
-                      Icons.person,
-                      size: 72.r,
-                      color: Colors.white.withValues(alpha: 0.35),
-                    ),
-                  ),
-                )
-              : Container(
-                  color: Colors.white.withValues(alpha: 0.08),
-                  child: Icon(
-                    Icons.person,
-                    size: 72.r,
-                    color: Colors.white.withValues(alpha: 0.35),
-                  ),
-                ),
+          child: Container(
+            color: Colors.white.withValues(alpha: 0.08),
+            child: Icon(
+              Icons.person,
+              size: 72.r,
+              color: Colors.white.withValues(alpha: 0.35),
+            ),
+          ),
         ),
       ),
     );
