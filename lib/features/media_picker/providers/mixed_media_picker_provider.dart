@@ -101,10 +101,20 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
   }
 
   /// 初始化选择器
+  /// 如果已经初始化过且 preserveSelection 为 true，则只更新 maxCount
+  /// forceRefresh 为 true 时强制重新请求权限和加载数据
   Future<void> initialize({
     int maxCount = 9,
     List<String>? preselectedIds,
+    bool preserveSelection = false,
+    bool forceRefresh = false,
   }) async {
+    // 如果已经加载过数据且需要保留选择（且不是强制刷新），只更新 maxCount
+    if (preserveSelection && state.dateGroups.isNotEmpty && !forceRefresh) {
+      updateMaxCount(maxCount);
+      return;
+    }
+
     state = MixedMediaPickerState(
       isLoading: true,
       maxCount: maxCount,
@@ -326,5 +336,19 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
     _allLoadedAssets = [];
     _mediaService.clearCache();
     state = const MixedMediaPickerState();
+  }
+
+  /// 更新最大选择数量（当另一个 Tab 选中数量变化时调用）
+  void updateMaxCount(int newMaxCount) {
+    if (state.maxCount == newMaxCount) return;
+
+    // 如果当前选中数量超过新的限制，需要移除多余的选择
+    final currentSelected = state.selectedIds;
+    if (currentSelected.length > newMaxCount) {
+      final trimmedIds = currentSelected.take(newMaxCount).toList();
+      state = state.copyWith(maxCount: newMaxCount, selectedIds: trimmedIds);
+    } else {
+      state = state.copyWith(maxCount: newMaxCount);
+    }
   }
 }

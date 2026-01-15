@@ -5,7 +5,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../files/data/repositories/file_repository.dart';
 import '../../../files/models/file_node.dart';
-import '../../../files/providers/file_browser_provider.dart';
 import '../../../files/utils/file_format_utils.dart';
 import '../../models/post_attachment.dart';
 import 'picker_config.dart';
@@ -25,6 +24,12 @@ class NasPickerController {
   List<PostAttachment> getSelectedAttachments() {
     return _state?._getSelectedAttachments() ?? [];
   }
+
+  /// 处理返回按键
+  /// 返回 true 表示已处理（返回上一级目录），false 表示未处理（已在根目录）
+  bool handleBack() {
+    return _state?._handleBack() ?? false;
+  }
 }
 
 /// NAS 选择器 Tab
@@ -33,11 +38,27 @@ class NasPickerTab extends ConsumerStatefulWidget {
   final NasPickerController controller;
   final Function(int count) onSelectionChanged;
 
+  /// 另一个 Tab 的选中数量（用于计算总数限制）
+  final int otherTabSelectedCount;
+
+  /// 获取全局选择序号（从 1 开始，未选中返回 null）
+  final int? Function(String id)? getGlobalSelectionIndex;
+
+  /// 添加到全局选择列表
+  final void Function(String id)? onAddToGlobalSelection;
+
+  /// 从全局选择列表移除
+  final void Function(String id)? onRemoveFromGlobalSelection;
+
   const NasPickerTab({
     super.key,
     required this.config,
     required this.controller,
     required this.onSelectionChanged,
+    this.otherTabSelectedCount = 0,
+    this.getGlobalSelectionIndex,
+    this.onAddToGlobalSelection,
+    this.onRemoveFromGlobalSelection,
   });
 
   @override
@@ -58,7 +79,6 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
   late PageController _pageController;
 
   FileRepository get _repository => ref.read(fileRepositoryProvider);
-  bool get _isGridMode => ref.watch(fileBrowserProvider).isGridMode;
 
   List<String> get _segments =>
       _currentPath.split('/').where((e) => e.isNotEmpty).toList();
@@ -160,37 +180,10 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
     });
   }
 
-  /// 过滤节点（只显示文件夹和指定类型的文件）
+  /// 过滤节点（文件选择器显示所有文件）
   List<FileNode> _filterNodes(List<FileNode> nodes) {
-    return nodes.where((node) {
-      // 文件夹始终显示
-      if (node.isDirectory) return true;
-
-      // 根据文件类型过滤
-      final ext = node.name.split('.').last.toLowerCase();
-
-      if (widget.config.fileType == 'image') {
-        return _isImageExtension(ext);
-      } else if (widget.config.fileType == 'video') {
-        return _isVideoExtension(ext);
-      } else if (widget.config.fileType == 'media') {
-        // media - 显示图片和视频
-        return _isImageExtension(ext) || _isVideoExtension(ext);
-      } else {
-        // all - 显示所有
-        return true;
-      }
-    }).toList();
-  }
-
-  bool _isImageExtension(String ext) {
-    const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'];
-    return imageExtensions.contains(ext);
-  }
-
-  bool _isVideoExtension(String ext) {
-    const videoExtensions = ['mp4', 'mov', 'avi', 'mkv', 'wmv', 'flv', 'webm'];
-    return videoExtensions.contains(ext);
+    // 文件选择器显示所有文件和文件夹
+    return nodes;
   }
 
   /// 进入文件夹
@@ -232,24 +225,34 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
 
     setState(() {
       final newSelectedIds = Set<int>.from(_selectedNodeIds);
+      final maxTotal =
+          widget.config.maxCount - widget.config.alreadySelectedCount;
+      final nodeIdStr = node.nodeid.toString();
+
       if (newSelectedIds.contains(node.nodeid)) {
+        // 取消选择
         newSelectedIds.remove(node.nodeid);
+        widget.onRemoveFromGlobalSelection?.call(nodeIdStr);
       } else {
-        // 检查是否超过最大数量
-        // 计算剩余可选数量 = 配置的最大数量 - 外部已选数量
+        // 添加选择
         final remainingLimit =
-            widget.config.maxCount - widget.config.alreadySelectedCount;
-        // 如果当前已选数量已经达到限制
-        if (newSelectedIds.length >= remainingLimit) {
+            widget.config.maxCount -
+            widget.config.alreadySelectedCount -
+            widget.otherTabSelectedCount;
+        if (remainingLimit <= 0 || newSelectedIds.length >= remainingLimit) {
+          final message = remainingLimit <= 0
+              ? '已达到最大可选数量（最多可选 $maxTotal 个）'
+              : '最多还能选择 $remainingLimit 个文件（总共最多 $maxTotal 个）';
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('最多只能选择 $remainingLimit 个文件'),
+              content: Text(message),
               duration: const Duration(seconds: 2),
             ),
           );
           return;
         }
         newSelectedIds.add(node.nodeid);
+        widget.onAddToGlobalSelection?.call(nodeIdStr);
       }
       _selectedNodeIds = newSelectedIds;
       widget.onSelectionChanged(_selectedNodeIds.length);
@@ -271,6 +274,16 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
         curve: Curves.linear,
       );
     }
+  }
+
+  /// 处理返回按键（供 Controller 调用）
+  /// 返回 true 表示已处理（返回上一级目录），false 表示未处理（已在根目录）
+  bool _handleBack() {
+    if (_currentPageIndex > 0) {
+      _goBack();
+      return true;
+    }
+    return false;
   }
 
   /// 面包屑点击
@@ -319,37 +332,29 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
     final appColors = AppColors.of(context);
     final segs = _segments;
 
-    return PopScope(
-      canPop: _currentPageIndex == 0,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _currentPageIndex > 0) {
-          _goBack();
-        }
-      },
-      child: Column(
-        children: [
-          // 面包屑导航
-          _buildBreadcrumb(context, segs, appColors),
-          // 内容区域
-          Expanded(
-            child: PageView.builder(
-              controller: _pageController,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _pageHistory.length,
-              itemBuilder: (context, index) {
-                final pageData = _pageHistory[index];
-                if (pageData.loading) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (pageData.nodes.isEmpty) {
-                  return _buildEmptyState(appColors);
-                }
-                return _buildFileList(pageData.nodes, appColors);
-              },
-            ),
+    return Column(
+      children: [
+        // 面包屑导航
+        _buildBreadcrumb(context, segs, appColors),
+        // 内容区域
+        Expanded(
+          child: PageView.builder(
+            controller: _pageController,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _pageHistory.length,
+            itemBuilder: (context, index) {
+              final pageData = _pageHistory[index];
+              if (pageData.loading) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (pageData.nodes.isEmpty) {
+                return _buildEmptyState(appColors);
+              }
+              return _buildFileList(pageData.nodes, appColors);
+            },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -360,6 +365,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
   ) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
+      alignment: Alignment.centerLeft,
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
         decoration: BoxDecoration(
@@ -372,6 +378,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               // 根目录
               GestureDetector(
@@ -452,198 +459,170 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
 
   Widget _buildFileList(List<FileNode> nodes, AppColors? appColors) {
     // 底部留白，避免被 BottomBar 遮挡
-    // 父组件 UniversalPickerPage 的 BottomBar 高度大约是 150.h 左右
     final bottomPadding = 20.h;
 
-    if (_isGridMode) {
-      return GridView.builder(
-        padding: EdgeInsets.only(
-          bottom: bottomPadding,
-          left: 16.w,
-          right: 16.w,
-        ),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: 12.h,
-          crossAxisSpacing: 12.w,
-          childAspectRatio: 0.85,
-        ),
-        itemCount: nodes.length,
-        itemBuilder: (context, index) {
-          final node = nodes[index];
-          final isSelected = _selectedNodeIds.contains(node.nodeid);
-          return _buildGridItem(node, isSelected, appColors);
-        },
-      );
-    } else {
-      return ListView.builder(
-        padding: EdgeInsets.only(bottom: bottomPadding),
-        itemCount: nodes.length,
-        itemBuilder: (context, index) {
-          final node = nodes[index];
-          final isSelected = _selectedNodeIds.contains(node.nodeid);
-          return _buildListItem(node, isSelected, appColors);
-        },
-      );
-    }
-  }
+    // 计算是否禁用选择（已达到最大数量）
+    final remainingLimit =
+        widget.config.maxCount -
+        widget.config.alreadySelectedCount -
+        widget.otherTabSelectedCount -
+        _selectedNodeIds.length;
+    final isSelectionDisabled = remainingLimit <= 0;
 
-  /// 构建网格项
-  Widget _buildGridItem(FileNode node, bool isSelected, AppColors? appColors) {
-    final selectedBgColor =
-        appColors?.selectedBackground ?? const Color(0xFFE3F2FD);
-    final normalBgColor = appColors?.cardBackground ?? Colors.white;
-    final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
-    final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
-
-    return GestureDetector(
-      onTap: () => _onNodeTap(node),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          AspectRatio(
-            aspectRatio: 235 / 176,
-            child: Stack(
-              children: [
-                Container(
-                  width: double.infinity,
-                  height: double.infinity,
-                  decoration: BoxDecoration(
-                    color: isSelected ? selectedBgColor : normalBgColor,
-                    borderRadius: BorderRadius.circular(32.r),
-                    border: isSelected
-                        ? Border.all(color: primaryBlue, width: 2)
-                        : null,
-                  ),
-                  child: Center(
-                    child: node.isDirectory
-                        ? SvgPicture.asset(
-                            'assets/icons/folder_icon.svg',
-                            width: 130.w,
-                            height: 130.h,
-                          )
-                        : _buildFileIcon(node, appColors),
-                  ),
-                ),
-                // 只有文件才显示选择框
-                if (!node.isDirectory)
-                  Positioned(
-                    top: 8.r,
-                    right: 8.r,
-                    child: _buildCheckbox(isSelected, appColors),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(height: 8.h),
-          Text(
-            node.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 28.sp,
-              fontWeight: FontWeight.w500,
-              color: textColor,
-            ),
-          ),
-        ],
-      ),
+    // 文件选择器强制使用列表模式
+    return ListView.builder(
+      padding: EdgeInsets.only(bottom: bottomPadding),
+      itemCount: nodes.length,
+      itemBuilder: (context, index) {
+        final node = nodes[index];
+        final isSelected = _selectedNodeIds.contains(node.nodeid);
+        final isDisabled = !isSelected && isSelectionDisabled;
+        return _buildListItem(node, isSelected, appColors, isDisabled);
+      },
     );
   }
 
-  /// 构建列表项
-  Widget _buildListItem(FileNode node, bool isSelected, AppColors? appColors) {
-    final selectedBgColor =
-        appColors?.selectedBackground ?? const Color(0xFFE3F2FD);
-    final normalBgColor = appColors?.cardBackground ?? Colors.white;
-    final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
-    final hintColor = appColors?.hintText ?? const Color(0xFF86909C);
-    final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
+  /// 构建列表项（样式与 LocalFileList 一致）
+  Widget _buildListItem(
+    FileNode node,
+    bool isSelected,
+    AppColors? appColors,
+    bool isDisabled,
+  ) {
+    final textColor = appColors?.defaultTextColor ?? const Color(0xFF1F2329);
+    final hintColor = appColors?.hintText ?? const Color(0xFF9AA2AE);
+    final primaryBlue = appColors?.primaryBlue ?? const Color(0xFF317EF9);
+    final iconBg = appColors?.cardBackground ?? const Color(0xFFF5F5F7);
+
+    // 获取全局选择序号
+    final selectionNumber = widget.getGlobalSelectionIndex?.call(
+      node.nodeid.toString(),
+    );
 
     return GestureDetector(
       onTap: () => _onNodeTap(node),
+      behavior: HitTestBehavior.opaque,
       child: Container(
-        margin: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h),
-        padding: EdgeInsets.all(16.w),
-        decoration: BoxDecoration(
-          color: isSelected ? selectedBgColor : normalBgColor,
-          borderRadius: BorderRadius.circular(16.r),
-          border: isSelected ? Border.all(color: primaryBlue, width: 2) : null,
-        ),
+        padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
         child: Row(
           children: [
-            // 图标
-            SizedBox(
+            // 文件图标（带背景容器）
+            Container(
               width: 80.r,
               height: 80.r,
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(8.r),
+              ),
               child: Center(
                 child: node.isDirectory
                     ? SvgPicture.asset(
                         'assets/icons/folder_icon.svg',
-                        width: 64.w,
-                        height: 64.h,
+                        width: 48.r,
+                        height: 48.r,
                       )
-                    : _buildFileIcon(node, appColors),
+                    : _buildListFileIcon(node, appColors),
               ),
             ),
             SizedBox(width: 16.w),
-            // 文件名
+
+            // 文件信息
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 28.sp,
                       fontWeight: FontWeight.w500,
                       color: textColor,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (!node.isDirectory && node.sizeBytes != null)
-                    Text(
-                      _formatFileSize(node.sizeBytes!),
-                      style: TextStyle(fontSize: 24.sp, color: hintColor),
-                    ),
+                  SizedBox(height: 4.h),
+                  Text(
+                    _formatFileInfo(node),
+                    style: TextStyle(fontSize: 20.sp, color: hintColor),
+                  ),
                 ],
               ),
             ),
-            // 只有文件才显示选择框
-            if (!node.isDirectory) _buildCheckbox(isSelected, appColors),
+
+            // 选择指示器或箭头
+            if (node.isDirectory)
+              Icon(Icons.chevron_right, size: 40.r, color: hintColor)
+            else
+              Container(
+                width: 40.r,
+                height: 40.r,
+                decoration: BoxDecoration(
+                  color: isSelected ? primaryBlue : Colors.transparent,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isSelected
+                        ? primaryBlue
+                        : (isDisabled ? Colors.grey[300]! : hintColor),
+                    width: 1.5,
+                  ),
+                ),
+                child: isSelected && selectionNumber != null
+                    ? Center(
+                        child: Text(
+                          '$selectionNumber',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22.sp,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
           ],
         ),
       ),
     );
   }
 
-  /// 构建文件图标
-  Widget _buildFileIcon(FileNode node, AppColors? appColors) {
+  /// 构建列表模式的文件图标
+  Widget _buildListFileIcon(FileNode node, AppColors? appColors) {
     final (iconData, iconColor) = FileFormatUtils.getFileIcon(node.name);
-    return Icon(iconData, size: 56.r, color: iconColor);
+    return Icon(iconData, size: 40.r, color: iconColor);
   }
 
-  /// 构建选择框
-  Widget _buildCheckbox(bool isSelected, AppColors? appColors) {
-    final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
-    final cardBg = appColors?.cardBackground ?? Colors.white;
-    final borderColor = appColors?.hintText ?? const Color(0xFFD9D9D9);
+  /// 格式化文件信息（大小 + 修改时间）
+  String _formatFileInfo(FileNode node) {
+    final parts = <String>[];
 
-    return Container(
-      width: 40.r,
-      height: 40.r,
-      decoration: BoxDecoration(
-        color: isSelected ? primaryBlue : cardBg,
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: isSelected ? primaryBlue : borderColor,
-          width: 2,
-        ),
-      ),
-      child: isSelected ? Icon(Icons.check, size: 28.r, color: cardBg) : null,
-    );
+    // 文件显示大小
+    if (!node.isDirectory && node.sizeBytes != null && node.sizeBytes! > 0) {
+      parts.add(_formatFileSize(node.sizeBytes!));
+    }
+
+    // 显示修改时间
+    if (node.modifiedAt != null) {
+      parts.add(_formatDate(node.modifiedAt!));
+    }
+
+    return parts.isNotEmpty ? parts.join('   ') : '';
+  }
+
+  /// 格式化日期
+  String _formatDate(DateTime date) {
+    final now = DateTime.now();
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    final time = '$hour:$minute';
+
+    if (date.year == now.year) {
+      // 今年：12/23 14:30
+      return '${date.month}/${date.day} $time';
+    } else {
+      // 往年：2023/12/23 14:30
+      return '${date.year}/${date.month}/${date.day} $time';
+    }
   }
 
   /// 格式化文件大小

@@ -312,6 +312,174 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
     }
   }
 
+  /// 回复一级评论（发表二级评论）
+  ///
+  /// [commentId] 要回复的一级评论ID
+  /// [replyToUsername] 被回复的用户名（用于生成 @用户名 前缀）
+  /// [content] 回复内容（不含 @用户名 前缀，会自动添加）
+  Future<bool> replyToComment({
+    required String commentId,
+    required String replyToUsername,
+    required String content,
+  }) async {
+    if (_currentPostId == null) return false;
+
+    if (content.trim().isEmpty) {
+      state = state.copyWith(error: '回复内容不能为空');
+      return false;
+    }
+
+    state = state.copyWith(isSendingComment: true, clearError: true);
+
+    try {
+      final authState = ref.read(authProvider);
+      final username = authState.username;
+      if (username == null || username.isEmpty) {
+        state = state.copyWith(isSendingComment: false, error: '用户未登录');
+        return false;
+      }
+
+      final peerId = NasBridge.appPeerId;
+      if (peerId == null || peerId.isEmpty) {
+        state = state.copyWith(isSendingComment: false, error: '无法获取 PeerID');
+        return false;
+      }
+
+      // 内容格式：@用户名 实际内容
+      final fullContent = '@$replyToUsername ${content.trim()}';
+
+      final newCommentId = await _repository.createComment(
+        postId: _currentPostId!,
+        peerId: peerId,
+        username: username,
+        content: fullContent,
+        commentId: commentId, // 传入要回复的评论ID
+      );
+
+      if (newCommentId != null) {
+        // 更新对应一级评论的二级评论数量
+        final comments = List<Comment>.from(state.comments);
+        for (int i = 0; i < comments.length; i++) {
+          if (comments[i].id == commentId) {
+            comments[i] = comments[i].copyWith(
+              subCommentTotal: comments[i].subCommentTotal + 1,
+            );
+            break;
+          }
+        }
+
+        state = state.copyWith(comments: comments, isSendingComment: false);
+        return true;
+      } else {
+        state = state.copyWith(isSendingComment: false, error: '发送回复失败');
+        return false;
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] replyToComment error: $e');
+      state = state.copyWith(isSendingComment: false, error: '发送回复失败: $e');
+      return false;
+    }
+  }
+
+  /// 加载某条评论的二级评论
+  ///
+  /// [commentId] 一级评论ID
+  Future<void> loadSubComments(String commentId) async {
+    if (_currentPostId == null) return;
+
+    debugPrint(
+      '[PostDetailNotifier] loadSubComments: postId=$_currentPostId, commentId=$commentId',
+    );
+
+    // 找到对应的评论并设置加载状态
+    final comments = List<Comment>.from(state.comments);
+    final index = comments.indexWhere((c) => c.id == commentId);
+    if (index == -1) {
+      debugPrint('[PostDetailNotifier] loadSubComments: 未找到评论');
+      return;
+    }
+
+    comments[index] = comments[index].copyWith(isLoadingSubComments: true);
+    state = state.copyWith(comments: comments);
+
+    try {
+      final response = await _repository.getSubComments(
+        postId: _currentPostId!,
+        commentId: commentId,
+        count: 20, // 一次加载更多二级评论
+        from: 1,
+      );
+
+      debugPrint(
+        '[PostDetailNotifier] loadSubComments 响应: success=${response.comments.length}, total=${response.total}',
+      );
+
+      final updatedComments = List<Comment>.from(state.comments);
+      final idx = updatedComments.indexWhere((c) => c.id == commentId);
+      if (idx != -1) {
+        updatedComments[idx] = updatedComments[idx].copyWith(
+          subComments: response.comments,
+          subCommentTotal: response.total,
+          isExpanded: true,
+          isLoadingSubComments: false,
+        );
+        state = state.copyWith(comments: updatedComments);
+        debugPrint(
+          '[PostDetailNotifier] loadSubComments: 更新成功，subComments.length=${response.comments.length}',
+        );
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] loadSubComments error: $e');
+      final updatedComments = List<Comment>.from(state.comments);
+      final idx = updatedComments.indexWhere((c) => c.id == commentId);
+      if (idx != -1) {
+        updatedComments[idx] = updatedComments[idx].copyWith(
+          isLoadingSubComments: false,
+        );
+        state = state.copyWith(comments: updatedComments);
+      }
+    }
+  }
+
+  /// 切换二级评论的展开/折叠状态
+  void toggleSubComments(String commentId) {
+    debugPrint('[PostDetailNotifier] toggleSubComments: commentId=$commentId');
+
+    final comments = List<Comment>.from(state.comments);
+    final index = comments.indexWhere((c) => c.id == commentId);
+    debugPrint('[PostDetailNotifier] 找到评论索引: $index');
+
+    if (index == -1) {
+      debugPrint('[PostDetailNotifier] 未找到评论，当前评论列表:');
+      for (final c in state.comments) {
+        debugPrint('  - id=${c.id}, username=${c.commentUsername}');
+      }
+      return;
+    }
+
+    final comment = comments[index];
+    debugPrint(
+      '[PostDetailNotifier] 当前评论状态: isExpanded=${comment.isExpanded}, subCommentTotal=${comment.subCommentTotal}, subComments.length=${comment.subComments.length}',
+    );
+
+    if (comment.isExpanded) {
+      // 折叠
+      debugPrint('[PostDetailNotifier] 执行折叠');
+      comments[index] = comment.copyWith(isExpanded: false);
+      state = state.copyWith(comments: comments);
+    } else {
+      // 展开，如果还没加载过则先加载
+      if (comment.subComments.isEmpty && comment.subCommentTotal > 0) {
+        debugPrint('[PostDetailNotifier] 需要加载二级评论');
+        loadSubComments(commentId);
+      } else {
+        debugPrint('[PostDetailNotifier] 直接展开（已有缓存）');
+        comments[index] = comment.copyWith(isExpanded: true);
+        state = state.copyWith(comments: comments);
+      }
+    }
+  }
+
   /// 点赞评论
   /// 满足需求 15.1
   void likeComment(String commentId) {

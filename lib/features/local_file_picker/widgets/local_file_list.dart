@@ -11,12 +11,20 @@ class LocalFileList extends StatelessWidget {
   final ValueChanged<LocalFile> onFileTap;
   final ValueChanged<LocalFile> onFolderTap;
 
+  /// 获取选择序号（从 1 开始，未选中返回 null）
+  final int? Function(String path)? getSelectionNumber;
+
+  /// 是否禁用选择（已达到最大数量）
+  final bool isSelectionDisabled;
+
   const LocalFileList({
     super.key,
     required this.files,
     required this.selectedPaths,
     required this.onFileTap,
     required this.onFolderTap,
+    this.getSelectionNumber,
+    this.isSelectionDisabled = false,
   });
 
   @override
@@ -30,10 +38,15 @@ class LocalFileList extends StatelessWidget {
       itemBuilder: (context, index) {
         final file = files[index];
         final isSelected = selectedPaths.contains(file.path);
+        final selectionNumber = getSelectionNumber?.call(file.path);
+        // 未选中且已达到最大数量时禁用
+        final isDisabled = !isSelected && isSelectionDisabled;
 
         return _LocalFileListItem(
           file: file,
           isSelected: isSelected,
+          selectionNumber: selectionNumber,
+          isDisabled: isDisabled,
           onTap: () {
             if (file.isDirectory) {
               onFolderTap(file);
@@ -69,11 +82,15 @@ class LocalFileList extends StatelessWidget {
 class _LocalFileListItem extends StatelessWidget {
   final LocalFile file;
   final bool isSelected;
+  final int? selectionNumber;
+  final bool isDisabled;
   final VoidCallback onTap;
 
   const _LocalFileListItem({
     required this.file,
     required this.isSelected,
+    this.selectionNumber,
+    this.isDisabled = false,
     required this.onTap,
   });
 
@@ -134,12 +151,23 @@ class _LocalFileListItem extends StatelessWidget {
                   color: isSelected ? primaryBlue : Colors.transparent,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: isSelected ? primaryBlue : hintColor,
+                    color: isSelected
+                        ? primaryBlue
+                        : (isDisabled ? Colors.grey[300]! : hintColor),
                     width: 1.5,
                   ),
                 ),
-                child: isSelected
-                    ? Icon(Icons.check, size: 24.r, color: Colors.white)
+                child: isSelected && selectionNumber != null
+                    ? Center(
+                        child: Text(
+                          '$selectionNumber',
+                          style: TextStyle(
+                            fontSize: 20.sp,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      )
                     : null,
               ),
           ],

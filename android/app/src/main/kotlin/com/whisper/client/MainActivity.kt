@@ -199,6 +199,48 @@ class MainActivity: FlutterActivity() {
                     }
                 }
 
+                // 5. 刷新监听地址（网络变化时调用）
+                "refreshListenAddrs" -> {
+                    Thread {
+                        try {
+                            if (node == null) {
+                                runOnUiThread { result.error("NODE_NOT_STARTED", "节点必须先启动", null) }
+                                return@Thread
+                            }
+                            node?.refreshListenAddrs()
+                            runOnUiThread { result.success(null) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("REFRESH_FAILED", "刷新监听地址失败: ${e.message}", null) }
+                        }
+                    }.start()
+                }
+
+                // 6. 获取连接信息（用于判断连接类型）
+                "getConnectionInfo" -> {
+                    try {
+                        val info = node?.getConnectionInfo()
+                        if (info == null) {
+                            result.success(mapOf(
+                                "type" to "disconnected",
+                                "remoteAddr" to "",
+                                "isRelay" to false,
+                                "isLan" to false,
+                                "connectedness" to "NotConnected"
+                            ))
+                        } else {
+                            result.success(mapOf(
+                                "type" to info.type,
+                                "remoteAddr" to info.remoteAddr,
+                                "isRelay" to info.isRelay,
+                                "isLan" to info.isLan,
+                                "connectedness" to info.connectedness
+                            ))
+                        }
+                    } catch (e: Exception) {
+                        result.error("GET_INFO_FAILED", "获取连接信息失败: ${e.message}", null)
+                    }
+                }
+
 
                 
                 else -> {

@@ -108,6 +108,9 @@ class PostAttachment {
   /// 是否正在上传（用于编辑器显示上传中状态）
   final bool isUploading;
 
+  /// 是否上传失败（用于编辑器显示重试按钮）
+  final bool hasUploadError;
+
   const PostAttachment({
     required this.path,
     required this.fileName,
@@ -124,6 +127,7 @@ class PostAttachment {
     this.thumbnailData,
     this.overrideMediaType,
     this.isUploading = false,
+    this.hasUploadError = false,
   });
 
   factory PostAttachment.fromJson(Map<String, dynamic> json) {
@@ -266,6 +270,7 @@ class PostAttachment {
     Uint8List? thumbnailData,
     MediaType? overrideMediaType,
     bool? isUploading,
+    bool? hasUploadError,
   }) {
     return PostAttachment(
       path: path ?? this.path,
@@ -283,6 +288,7 @@ class PostAttachment {
       thumbnailData: thumbnailData ?? this.thumbnailData,
       overrideMediaType: overrideMediaType ?? this.overrideMediaType,
       isUploading: isUploading ?? this.isUploading,
+      hasUploadError: hasUploadError ?? this.hasUploadError,
     );
   }
 
@@ -304,7 +310,8 @@ class PostAttachment {
         other.height == height &&
         other.thumbnailData == thumbnailData &&
         other.overrideMediaType == overrideMediaType &&
-        other.isUploading == isUploading;
+        other.isUploading == isUploading &&
+        other.hasUploadError == hasUploadError;
   }
 
   @override
@@ -324,6 +331,7 @@ class PostAttachment {
     thumbnailData,
     overrideMediaType,
     isUploading,
+    hasUploadError,
   );
 
   @override

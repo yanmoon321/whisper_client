@@ -7,6 +7,7 @@ import '../../models/post.dart';
 import '../../models/post_attachment.dart';
 import '../../models/tag.dart';
 import '../../models/comment.dart';
+import '../../models/sub_comment.dart';
 
 /// 帖子列表响应
 class PostListResponse {
@@ -59,6 +60,36 @@ class CommentListResponse {
       comments:
           (json['comments'] as List<dynamic>?)
               ?.map((e) => Comment.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      total: json['total'] is int
+          ? json['total']
+          : int.tryParse(json['total']?.toString() ?? '0') ?? 0,
+    );
+  }
+}
+
+/// 二级评论列表响应
+class SubCommentListResponse {
+  final bool success;
+  final String message;
+  final List<SubComment> comments;
+  final int total;
+
+  const SubCommentListResponse({
+    required this.success,
+    required this.message,
+    required this.comments,
+    required this.total,
+  });
+
+  factory SubCommentListResponse.fromJson(Map<String, dynamic> json) {
+    return SubCommentListResponse(
+      success: json['success'] == true,
+      message: json['message']?.toString() ?? '',
+      comments:
+          (json['comments'] as List<dynamic>?)
+              ?.map((e) => SubComment.fromJson(e as Map<String, dynamic>))
               .toList() ??
           [],
       total: json['total'] is int
@@ -637,6 +668,9 @@ class CommunityRepository {
     int from = 1,
     String? host,
   }) async {
+    debugPrint(
+      '[CommunityRepository] getPostComments 请求: postId=$postId, count=$count, from=$from',
+    );
     try {
       final response = await _api.getPostComments(
         postId: postId,
@@ -646,8 +680,17 @@ class CommunityRepository {
       );
 
       final data = response.data;
+      debugPrint('[CommunityRepository] getPostComments 响应: $data');
+
       if (data is Map<String, dynamic>) {
-        return CommentListResponse.fromJson(data);
+        final result = CommentListResponse.fromJson(data);
+        // 打印每条评论的详细信息
+        for (final comment in result.comments) {
+          debugPrint(
+            '[CommunityRepository] 评论: id=${comment.id}, username=${comment.commentUsername}, subCommentTotal=${comment.subCommentTotal}',
+          );
+        }
+        return result;
       }
       return const CommentListResponse(
         success: false,
@@ -656,9 +699,52 @@ class CommunityRepository {
         total: 0,
       );
     } catch (e) {
+      debugPrint('[CommunityRepository] getPostComments 异常: $e');
       return CommentListResponse(
         success: false,
         message: '获取评论列表失败: $e',
+        comments: const [],
+        total: 0,
+      );
+    }
+  }
+
+  /// 获取二级评论列表（某条评论的回复）
+  ///
+  /// [postId] 帖子ID
+  /// [commentId] 一级评论ID
+  /// [count] 每页数量，默认10
+  /// [from] 页码，从1开始
+  Future<SubCommentListResponse> getSubComments({
+    required String postId,
+    required String commentId,
+    int count = 10,
+    int from = 1,
+    String? host,
+  }) async {
+    try {
+      final response = await _api.getSubComments(
+        postId: postId,
+        commentId: commentId,
+        count: count,
+        from: from,
+        host: host,
+      );
+
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        return SubCommentListResponse.fromJson(data);
+      }
+      return const SubCommentListResponse(
+        success: false,
+        message: '响应格式错误',
+        comments: [],
+        total: 0,
+      );
+    } catch (e) {
+      return SubCommentListResponse(
+        success: false,
+        message: '获取二级评论失败: $e',
         comments: const [],
         total: 0,
       );
@@ -670,15 +756,15 @@ class CommunityRepository {
   /// [postId] 帖子ID
   /// [peerId] 评论者的 PeerID
   /// [username] 评论用户名
-  /// [content] 评论内容
-  /// [replyId] 需要回复的评论ID（可选，为空则是回复帖子）
+  /// [content] 评论内容（回复某人时，内容格式为 "@用户名 内容"）
+  /// [commentId] 需要回复的评论ID（可选，为空则是回复帖子）
   /// 返回新创建的评论ID，失败返回null
   Future<String?> createComment({
     required String postId,
     required String peerId,
     required String username,
     required String content,
-    String? replyId,
+    String? commentId,
     String? host,
   }) async {
     debugPrint('[CommunityRepository] createComment 请求参数:');
@@ -686,7 +772,7 @@ class CommunityRepository {
     debugPrint('  peerId: $peerId');
     debugPrint('  username: $username');
     debugPrint('  content: $content');
-    debugPrint('  replyId: $replyId');
+    debugPrint('  commentId: $commentId');
 
     try {
       final response = await _api.createComment(
@@ -694,7 +780,7 @@ class CommunityRepository {
         peerId: peerId,
         username: username,
         content: content,
-        replyId: replyId,
+        commentId: commentId,
         host: host,
       );
 

@@ -33,7 +33,6 @@ import '../../../core/providers/connection/connection_state_extension.dart';
 import '../data/repositories/file_repository.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../../../core/utils/error_handler.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 // ============================================================================
 // [DEBUG] 传输进度调试 - 测试完成后删除此 import
@@ -471,45 +470,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
       return;
     }
 
-    // 融合三种权限获取方式，降级兼容
-    bool granted = false;
-
-    // 1. 先尝试 storage 权限（阿里云盘方式，弹窗体验好）
-    final storageStatus = await Permission.storage.request();
-    if (storageStatus.isGranted) {
-      granted = true;
-      debugPrint('[Permission] storage 权限已授予');
-    }
-
-    // 2. 如果 storage 失败，尝试媒体权限（Android 13+ 细分权限）
-    if (!granted) {
-      final mediaResults = await [
-        Permission.photos,
-        Permission.videos,
-        Permission.audio,
-      ].request();
-      granted = mediaResults.values.any((s) => s.isGranted);
-      if (granted) {
-        debugPrint('[Permission] 媒体权限已授予');
-      }
-    }
-
-    // 3. 如果还是失败，请求 manageExternalStorage（百度网盘方式，跳设置页）
-    if (!granted) {
-      final manageStatus = await Permission.manageExternalStorage.request();
-      granted = manageStatus.isGranted;
-      if (granted) {
-        debugPrint('[Permission] manageExternalStorage 权限已授予');
-      }
-    }
-
-    if (!granted) {
-      if (mounted) {
-        AppToast.warning('未授予文件访问权限', context: context);
-      }
-      return;
-    }
-
+    // 权限由 LocalFilePickerPage 自己处理，这里直接跳转
     final vol = _volumes[_selectedLocation];
     final storageUuid =
         (vol['uuid'] as String?) ??

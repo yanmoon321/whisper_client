@@ -5,7 +5,12 @@
 library;
 
 import 'package:photo_manager/photo_manager.dart';
+import '../../../core/utils/permission_utils.dart';
 import '../models/models.dart';
+
+// 导出 PermissionResult 供外部使用
+export '../../../core/utils/permission_utils.dart'
+    show PermissionResult, AppPermissionStatus;
 
 /// 媒体服务类
 ///
@@ -19,12 +24,19 @@ import '../models/models.dart';
 class MediaService {
   /// 请求媒体库访问权限
   ///
+  /// 返回 [PermissionResult] 包含详细的权限状态
+  /// 满足需求 1.3, 5.3
+  Future<PermissionResult> requestPermissionExtended() async {
+    return await PermissionUtils.requestMediaPermission();
+  }
+
+  /// 请求媒体库访问权限（简化版，兼容旧代码）
+  ///
   /// 返回 true 表示权限已授予，false 表示权限被拒绝
   /// 满足需求 1.3, 5.3
   Future<bool> requestPermission() async {
-    final PermissionState permission =
-        await PhotoManager.requestPermissionExtend();
-    return permission.isAuth || permission.hasAccess;
+    final result = await PermissionUtils.requestMediaPermission();
+    return result.isGranted;
   }
 
   /// 获取相册列表（完整版，包含封面和数量）

@@ -381,7 +381,11 @@ class _FilePhotoViewChildState extends ConsumerState<_FilePhotoViewChild> {
   }
 
   Future<void> _loadInitial() async {
-    if (!FileImageCacheService.isInitialized) return;
+    if (!FileImageCacheService.isInitialized) {
+      // 即使未初始化也要通知父组件，确保按钮显示
+      widget.onStatusChanged(false, false);
+      return;
+    }
 
     setState(() => _loading = true);
 

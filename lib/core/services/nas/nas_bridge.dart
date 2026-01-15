@@ -693,6 +693,73 @@ class NasBridge {
     }
   }
 
+  /// 刷新监听地址（网络变化时调用）
+  /// 用于 WiFi 断开重连后重新监听新的内网 IP，支持打洞
+  static Future<void> refreshListenAddrs() async {
+    if (_state != NasNodeState.running) {
+      debugPrint('[NasBridge] 节点未运行，跳过刷新监听地址');
+      return;
+    }
+
+    try {
+      debugPrint('[NasBridge] 刷新监听地址...');
+      await _channel.invokeMethod('refreshListenAddrs');
+      debugPrint('[NasBridge] 监听地址刷新完成');
+    } catch (e) {
+      debugPrint('[NasBridge] 刷新监听地址失败: $e');
+    }
+  }
+
+  /// 连接信息类
+  /// 用于判断当前是 LAN 直连、打洞直连还是中继连接
+  static Future<Map<String, dynamic>?> getConnectionInfo() async {
+    if (_state != NasNodeState.running) {
+      debugPrint('[NasBridge] 节点未运行，无法获取连接信息');
+      return null;
+    }
+
+    try {
+      final result = await _channel.invokeMethod('getConnectionInfo');
+      if (result is Map) {
+        final info = Map<String, dynamic>.from(result);
+        debugPrint('[NasBridge] 连接信息: $info');
+        return info;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[NasBridge] 获取连接信息失败: $e');
+      return null;
+    }
+  }
+
+  /// 打印当前连接类型（调试用）
+  /// 返回值说明：
+  /// - disconnected: 未连接
+  /// - relay: 中继连接
+  /// - direct_lan: 内网直连
+  /// - direct_holepunch: 打洞直连（公网）
+  static Future<String> printConnectionType() async {
+    final info = await getConnectionInfo();
+    if (info == null) {
+      debugPrint('[NasBridge] 连接类型: disconnected (节点未运行)');
+      return 'disconnected';
+    }
+
+    final type = info['type'] as String? ?? 'disconnected';
+    final remoteAddr = info['remoteAddr'] as String? ?? '';
+    final connectedness = info['connectedness'] as String? ?? 'NotConnected';
+
+    debugPrint('========== 连接信息 ==========');
+    debugPrint('连接类型: $type');
+    debugPrint('远端地址: $remoteAddr');
+    debugPrint('连接状态: $connectedness');
+    debugPrint('是否中继: ${info['isRelay']}');
+    debugPrint('是否内网: ${info['isLan']}');
+    debugPrint('==============================');
+
+    return type;
+  }
+
   static Future<void> dispose() async {
     // 停止监听 NAS 消息
     stopListeningNasMsg();

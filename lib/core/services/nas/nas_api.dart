@@ -847,10 +847,10 @@ class Api {
   /// POST `/comments/createPostComment`
   /// 参数：
   /// - post_id: 帖子ID
-  /// - reply_id: 需要回复的评论ID（可选，为空则是回复帖子，不传此字段）
+  /// - comment_id: 需要回复的评论ID（可选，为空则是回复帖子，不传此字段）
   /// - peer_id: 评论者的 PeerID
   /// - username: 评论用户名
-  /// - content: 评论内容
+  /// - content: 评论内容（回复某人时，内容格式为 "@用户名 内容"）
   ///
   /// 返回：
   /// - success: bool 请求是否成功
@@ -861,7 +861,7 @@ class Api {
     required String peerId,
     required String username,
     required String content,
-    String? replyId,
+    String? commentId,
     String? host,
   }) {
     final data = <String, dynamic>{
@@ -870,9 +870,9 @@ class Api {
       'username': username,
       'content': content,
     };
-    // 只有当 replyId 有值时才添加到请求体，否则不传此字段
-    if (replyId != null && replyId.isNotEmpty) {
-      data['reply_id'] = replyId;
+    // 只有当 commentId 有值时才添加到请求体，否则不传此字段（回复帖子）
+    if (commentId != null && commentId.isNotEmpty) {
+      data['comment_id'] = commentId;
     }
     return post('/comments/createPostComment', host: host, data: data);
   }
@@ -892,6 +892,40 @@ class Api {
       '/comments/editPostComment',
       host: host,
       data: {'comment_id': commentId, 'content': content},
+    );
+  }
+
+  /// 获取二级评论（某条评论的回复）
+  ///
+  /// POST `/comments/getSubComments?count={count}&from={from}`
+  /// 参数：
+  /// - post_id: 帖子ID
+  /// - comment_id: 一级评论ID
+  /// - count: 每页数量
+  /// - from: 页码，从1开始
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - comments: array 二级评论列表
+  ///   - subcomment_id: string 二级评论ID
+  ///   - content: string 评论内容
+  ///   - comment_username: string 评论用户名
+  ///   - created_at: string 创建时间
+  ///   - updated_at: string 更新时间
+  ///   - likes: integer 点赞数
+  /// - total: integer 总条数
+  Future<Response> getSubComments({
+    required String postId,
+    required String commentId,
+    int count = 10,
+    int from = 1,
+    String? host,
+  }) {
+    return post(
+      '/comments/getSubComments?count=$count&from=$from',
+      host: host,
+      data: {'post_id': postId, 'comment_id': commentId},
     );
   }
 

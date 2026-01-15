@@ -116,6 +116,9 @@ class CommunityNotifier extends Notifier<CommunityState> {
           currentPage: nextPage,
           total: response.total,
         );
+        debugPrint(
+          '[CommunityNotifier] 加载了 ${response.posts.length} 条帖子, total=${response.total}, hasMore=${response.posts.length >= _pageSize}',
+        );
       } else {
         state = state.copyWith(isLoadingMore: false, error: response.message);
       }

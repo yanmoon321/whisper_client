@@ -26,6 +26,9 @@ class EditorMediaList extends StatelessWidget {
   /// 点击删除回调
   final Function(int index) onDeleteTap;
 
+  /// 点击重试下载预览回调
+  final Function(int index)? onRetryTap;
+
   /// 点击添加按钮回调
   final VoidCallback onAddTap;
 
@@ -38,6 +41,7 @@ class EditorMediaList extends StatelessWidget {
     this.coverIndex,
     required this.onItemTap,
     required this.onDeleteTap,
+    this.onRetryTap,
     required this.onAddTap,
     this.cardSize = 240,
   });
@@ -60,13 +64,18 @@ class EditorMediaList extends StatelessWidget {
           // 媒体项（包含上传中的项）
           if (index < items.length) {
             final item = items[index];
+            // 上传中或失败时不能点击查看
+            final canTap = !item.isUploading && !item.hasUploadError;
+            // 上传中不能删除，失败时可以删除
+            final canDelete = !item.isUploading;
             return EditorMediaCard(
               key: ValueKey(item.localFilePath ?? item.fileUuidName ?? index),
               media: item,
               isCover: coverIndex == index,
               size: cardSize,
-              onTap: item.isUploading ? null : () => onItemTap(index),
-              onDeleteTap: item.isUploading ? null : () => onDeleteTap(index),
+              onTap: canTap ? () => onItemTap(index) : null,
+              onDeleteTap: canDelete ? () => onDeleteTap(index) : null,
+              onRetryTap: onRetryTap != null ? () => onRetryTap!(index) : null,
             );
           }
           // 添加按钮

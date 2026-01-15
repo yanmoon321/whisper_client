@@ -725,6 +725,13 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 更新网络上下文（记录当前网络类型）
     _networkContext = _networkContext.withUpdatedLast();
 
+    // 网络恢复或类型变化时，刷新 libp2p 监听地址
+    // 这样 WiFi 断开重连后可以监听新的内网 IP，支持打洞
+    if (shouldForceReconnect || !_networkContext.isMobile) {
+      debugPrint('[ConnectionNotifier] 刷新 libp2p 监听地址...');
+      NasBridge.refreshListenAddrs();
+    }
+
     debugPrint(
       '[ConnectionNotifier] 网络类型检测: isMobile=${_networkContext.isMobile}, shouldForceReconnect=$shouldForceReconnect',
     );
@@ -1299,6 +1306,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
 
       if (isAlive) {
         _heartbeatFailCount = 0;
+        // 输出连接类型信息（调试用）
+        await NasBridge.printConnectionType();
         debugPrint('[ConnectionNotifier] 心跳检测成功');
       } else {
         _handleHeartbeatFailure('verify=false');

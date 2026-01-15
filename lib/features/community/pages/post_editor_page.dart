@@ -253,6 +253,18 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
           onDeleteTap: (index) {
             ref.read(postEditorProvider.notifier).removeCarousel(index);
           },
+          onRetryTap: (index) {
+            // 根据不同情况调用不同的重试方法
+            final item = carouselItems[index];
+            if (item.hasUploadError &&
+                item.source == AttachmentSourceType.local) {
+              // 本地文件上传失败，重试上传
+              ref.read(postEditorProvider.notifier).retryCarouselUpload(index);
+            } else {
+              // NAS 图片预览下载失败，重试下载预览
+              ref.read(postEditorProvider.notifier).retryCarouselPreview(index);
+            }
+          },
           onAddTap: _showMediaPicker,
         );
       },
@@ -354,9 +366,11 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: 32.w),
           child: Column(
-            children: attachmentItems.asMap().entries.map((entry) {
-              return _buildFileItem(appColors, entry.value, entry.key);
-            }).toList(),
+            children: [
+              ...attachmentItems.asMap().entries.map(
+                (entry) => _buildFileItem(appColors, entry.value, entry.key),
+              ),
+            ],
           ),
         );
       },
@@ -365,11 +379,40 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
 
   /// 构建已上传文件项
   Widget _buildFileItem(AppColors? appColors, PostAttachment item, int index) {
+    // 上传中状态
+    final isUploading = item.isUploading;
+    // 上传失败状态
+    final hasError = item.hasUploadError;
+
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 16.h),
       child: Row(
         children: [
-          _buildFileIcon(item.fileType, appColors),
+          // 文件图标或状态图标
+          if (isUploading)
+            SizedBox(
+              width: 48.r,
+              height: 48.r,
+              child: Padding(
+                padding: EdgeInsets.all(8.r),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.blue,
+                ),
+              ),
+            )
+          else if (hasError)
+            Container(
+              width: 48.r,
+              height: 48.r,
+              decoration: BoxDecoration(
+                color: Colors.red[50],
+                borderRadius: BorderRadius.circular(8.r),
+              ),
+              child: Icon(Icons.error_outline, size: 28.r, color: Colors.red),
+            )
+          else
+            _buildFileIcon(item.fileType, appColors),
           SizedBox(width: 16.w),
           Expanded(
             child: Column(
@@ -379,29 +422,67 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
                   item.fileName,
                   style: TextStyle(
                     fontSize: 28.sp,
-                    color: appColors?.defaultTextColor,
+                    color: hasError
+                        ? Colors.red
+                        : (isUploading
+                              ? appColors?.hintText
+                              : appColors?.defaultTextColor),
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                // TODO: 显示文件大小
+                if (isUploading)
+                  Text(
+                    '上传中...',
+                    style: TextStyle(fontSize: 22.sp, color: Colors.blue),
+                  )
+                else if (hasError)
+                  Text(
+                    '上传失败',
+                    style: TextStyle(fontSize: 22.sp, color: Colors.red),
+                  ),
               ],
             ),
           ),
-          GestureDetector(
-            onTap: () {
-              ref.read(postEditorProvider.notifier).removeAttachment(index);
-            },
-            child: Container(
-              width: 40.r,
-              height: 40.r,
-              decoration: BoxDecoration(
-                color: Colors.grey[200],
-                shape: BoxShape.circle,
+          // 重试按钮（失败时显示）
+          if (hasError)
+            GestureDetector(
+              onTap: () {
+                ref
+                    .read(postEditorProvider.notifier)
+                    .retryAttachmentUpload(index);
+              },
+              child: Container(
+                width: 48.r,
+                height: 48.r,
+                margin: EdgeInsets.only(right: 8.w),
+                decoration: BoxDecoration(
+                  color: Colors.blue.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.refresh, size: 24.r, color: Colors.blue),
               ),
-              child: Icon(Icons.close, size: 24.r, color: appColors?.hintText),
             ),
-          ),
+          // 删除按钮（上传中不显示）
+          if (!isUploading)
+            GestureDetector(
+              onTap: () {
+                ref.read(postEditorProvider.notifier).removeAttachment(index);
+              },
+              child: Container(
+                width: 40.r,
+                height: 40.r,
+                decoration: BoxDecoration(
+                  color: Colors.grey[200],
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.close,
+                  size: 24.r,
+                  color: appColors?.hintText,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -594,16 +675,20 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
     final info = await _getStorageInfo();
     if (info == null) return;
 
+    final state = ref.read(postEditorProvider);
+    final attachmentCount = state.attachmentItems.length;
+
     if (!mounted) return;
 
     final result = await UniversalPickerPage.show(
       context,
       config: PickerConfig(
-        maxCount: 10,
+        maxCount: 6,
         fileType: 'all',
         title: '上传文件',
         nasTabLabel: 'NAS 文件',
         localTabLabel: '本地文件',
+        alreadySelectedCount: attachmentCount,
         storageName: info.$1,
         storageUuid: info.$2,
       ),

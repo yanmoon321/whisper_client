@@ -24,6 +24,9 @@ class EditorMediaCard extends StatelessWidget {
   /// 点击删除回调
   final VoidCallback? onDeleteTap;
 
+  /// 点击重试下载预览回调（预览失败时显示）
+  final VoidCallback? onRetryTap;
+
   /// 卡片尺寸
   final double size;
 
@@ -33,6 +36,7 @@ class EditorMediaCard extends StatelessWidget {
     this.isCover = false,
     this.onTap,
     this.onDeleteTap,
+    this.onRetryTap,
     this.size = 240,
   });
 
@@ -52,10 +56,12 @@ class EditorMediaCard extends StatelessWidget {
                 child: _buildMediaContent(),
               ),
             ),
-            // 视频播放图标（上传中不显示）
-            if (media.mediaType == MediaType.video && !media.isUploading)
+            // 视频播放图标（上传中或失败时不显示）
+            if (media.mediaType == MediaType.video &&
+                !media.isUploading &&
+                !media.hasUploadError)
               _buildVideoOverlay(),
-            // 删除按钮（上传中不显示）
+            // 删除按钮（上传中不显示，失败时显示）
             if (onDeleteTap != null && !media.isUploading)
               Positioned(top: 12.h, right: 12.w, child: _buildDeleteButton()),
           ],
@@ -77,7 +83,59 @@ class EditorMediaCard extends StatelessWidget {
   Widget _buildContentByState() {
     // 如果正在上传，显示加载中状态
     if (media.isUploading) {
+      // 本地图片可以显示预览 + 上传中遮罩
+      if (media.localFilePath != null && media.localFilePath!.isNotEmpty) {
+        if (media.mediaType == MediaType.video) {
+          return _buildVideoUploadingPlaceholder(
+            key: const ValueKey('video_uploading'),
+          );
+        }
+        return Stack(
+          key: const ValueKey('file_uploading'),
+          fit: StackFit.expand,
+          children: [
+            Image.file(
+              File(media.localFilePath!),
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
+            ),
+            _buildUploadingOverlay(),
+          ],
+        );
+      }
+      // 没有本地文件路径，显示纯加载状态
       return _buildUploadingContent(key: const ValueKey('uploading'));
+    }
+
+    // 上传失败状态
+    if (media.hasUploadError) {
+      // 本地文件上传失败
+      if (media.source == AttachmentSourceType.local) {
+        return _buildLocalUploadFailedPlaceholder(
+          key: const ValueKey('local_upload_failed'),
+        );
+      }
+      // NAS 文件（理论上不会有上传失败，但保留处理）
+      return _buildNasImagePlaceholder(key: const ValueKey('nas_failed'));
+    }
+
+    // 优先检查本地文件路径（本地图片上传完成后显示预览）
+    if (media.localFilePath != null && media.localFilePath!.isNotEmpty) {
+      // 视频类型显示视频占位图
+      if (media.mediaType == MediaType.video) {
+        return _buildVideoPlaceholder(key: const ValueKey('video_local'));
+      }
+      // 图片类型：显示本地文件预览
+      return SizedBox.expand(
+        key: const ValueKey('file'),
+        child: Image.file(
+          File(media.localFilePath!),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
+        ),
+      );
     }
 
     final data = media.thumbnailData;
@@ -95,31 +153,231 @@ class EditorMediaCard extends StatelessWidget {
       );
     }
 
-    // 如果是本地文件且有路径，直接显示文件
-    if (media.localFilePath != null && media.localFilePath!.isNotEmpty) {
-      // 视频类型显示视频占位图
-      if (media.mediaType == MediaType.video) {
-        return _buildVideoPlaceholder(key: const ValueKey('video_local'));
-      }
-      // 图片类型尝试显示本地文件
-      return SizedBox.expand(
-        key: const ValueKey('file'),
-        child: Image.file(
-          File(media.localFilePath!),
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          errorBuilder: (context, error, stackTrace) => _buildPlaceholder(),
-        ),
-      );
-    }
-
     // 视频类型且上传完成，显示视频占位图
     if (media.mediaType == MediaType.video) {
       return _buildVideoPlaceholder(key: const ValueKey('video'));
     }
 
-    // 其他情况显示加载中（保持和上传中相同的样式，避免闪烁）
-    return _buildUploadingContent(key: const ValueKey('loading'));
+    // NAS 图片没有预览数据时，显示文件名占位图
+    // 这种情况发生在 NAS 图片下载预览失败时
+    return _buildNasImagePlaceholder(key: const ValueKey('nas_placeholder'));
+  }
+
+  /// 构建 NAS 图片占位图（下载预览失败时显示）
+  Widget _buildNasImagePlaceholder({Key? key}) {
+    return Container(
+      key: key,
+      color: Colors.grey[200],
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.image_not_supported_outlined,
+              size: 36.r,
+              color: Colors.grey[400],
+            ),
+            SizedBox(height: 4.h),
+            Text(
+              '预览失败',
+              style: TextStyle(fontSize: 18.sp, color: Colors.grey[500]),
+            ),
+            SizedBox(height: 8.h),
+            // 重试按钮
+            if (onRetryTap != null)
+              GestureDetector(
+                onTap: onRetryTap,
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16.w,
+                    vertical: 8.h,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(16.r),
+                    border: Border.all(
+                      color: Colors.blue.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.refresh, size: 20.r, color: Colors.blue),
+                      SizedBox(width: 4.w),
+                      Text(
+                        '重试',
+                        style: TextStyle(fontSize: 20.sp, color: Colors.blue),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建本地文件上传失败占位图
+  Widget _buildLocalUploadFailedPlaceholder({Key? key}) {
+    // 如果有本地文件路径，显示图片 + 失败遮罩
+    if (media.localFilePath != null && media.localFilePath!.isNotEmpty) {
+      return Stack(
+        key: key,
+        fit: StackFit.expand,
+        children: [
+          // 背景图片（半透明）
+          if (media.mediaType != MediaType.video)
+            Opacity(
+              opacity: 0.5,
+              child: Image.file(
+                File(media.localFilePath!),
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stackTrace) =>
+                    Container(color: Colors.grey[300]),
+              ),
+            )
+          else
+            Container(color: Colors.grey[800]?.withValues(alpha: 0.5)),
+          // 失败提示 + 重试按钮
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.cloud_off, size: 36.r, color: Colors.red[400]),
+                SizedBox(height: 4.h),
+                Text(
+                  '上传失败',
+                  style: TextStyle(
+                    fontSize: 18.sp,
+                    color: Colors.red[400],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                SizedBox(height: 8.h),
+                if (onRetryTap != null)
+                  GestureDetector(
+                    onTap: onRetryTap,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16.w,
+                        vertical: 8.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(16.r),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.refresh, size: 20.r, color: Colors.white),
+                          SizedBox(width: 4.w),
+                          Text(
+                            '重试',
+                            style: TextStyle(
+                              fontSize: 20.sp,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // 没有本地文件路径，显示纯失败状态
+    return Container(
+      key: key,
+      color: Colors.grey[200],
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off, size: 36.r, color: Colors.red[400]),
+            SizedBox(height: 4.h),
+            Text(
+              '上传失败',
+              style: TextStyle(
+                fontSize: 18.sp,
+                color: Colors.red[400],
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            SizedBox(height: 8.h),
+            if (onRetryTap != null)
+              GestureDetector(
+                onTap: onRetryTap,
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16.w,
+                    vertical: 8.h,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(16.r),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.refresh, size: 20.r, color: Colors.white),
+                      SizedBox(width: 4.w),
+                      Text(
+                        '重试',
+                        style: TextStyle(fontSize: 20.sp, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建上传中的遮罩层（半透明 + 小加载指示器）
+  Widget _buildUploadingOverlay() {
+    return Container(
+      color: Colors.black.withValues(alpha: 0.3),
+      child: Center(
+        child: SizedBox(
+          width: 32.r,
+          height: 32.r,
+          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+        ),
+      ),
+    );
+  }
+
+  /// 构建视频上传中占位图
+  Widget _buildVideoUploadingPlaceholder({Key? key}) {
+    return Container(
+      key: key,
+      color: Colors.grey[800],
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.videocam, size: 48.r, color: Colors.white70),
+            SizedBox(height: 8.h),
+            SizedBox(
+              width: 24.r,
+              height: 24.r,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white70,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// 构建视频占位图（上传完成但没有缩略图时显示）

@@ -50,9 +50,13 @@ class LanStrategy implements ConnectionStrategy {
 
   @override
   bool canUse(NetworkContext context) {
+    // [临时测试] 禁用 LAN 策略，强制使用 Relay
+    // TODO: 测试完成后恢复原逻辑
+    return false;
+
     // 只有在 WiFi 环境下才使用 LAN 策略
     // 移动网络或无网络时不使用
-    return context.isWifi && !context.isMobile;
+    // return context.isWifi && !context.isMobile;
   }
 
   @override

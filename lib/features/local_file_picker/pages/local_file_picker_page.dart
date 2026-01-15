@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
-import 'package:permission_handler/permission_handler.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/utils/permission_utils.dart';
+import '../../../core/widgets/common/permission_denied_view.dart';
 import '../../files/utils/file_upload_helper.dart';
 import '../../media_picker/widgets/upload_bottom_bar.dart';
 import '../providers/local_file_picker_provider.dart';
@@ -37,15 +38,75 @@ class LocalFilePickerPage extends ConsumerStatefulWidget {
       _LocalFilePickerPageState();
 }
 
-class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage> {
+class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage>
+    with WidgetsBindingObserver {
+  /// 权限状态：null=未检查
+  PermissionResult? _permissionResult;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestPermissionAndInitialize();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // 从设置页返回时重新检查权限
+    if (state == AppLifecycleState.resumed) {
+      _checkPermissionOnResume();
+    }
+  }
+
+  /// 应用恢复时检查权限状态（不触发权限请求）
+  Future<void> _checkPermissionOnResume() async {
+    // 只有在之前权限被拒绝的情况下才重新检查
+    if (_permissionResult != null && !_permissionResult!.isGranted) {
+      debugPrint('[LocalFilePickerPage] 应用恢复，检查权限状态...');
+      final result = await PermissionUtils.checkStoragePermission();
+      debugPrint(
+        '[LocalFilePickerPage] 检查结果: ${result.status}, isGranted: ${result.isGranted}',
+      );
+
+      if (!mounted) return;
+
+      // 只有当权限状态变化时才更新
+      if (result.isGranted && !_permissionResult!.isGranted) {
+        setState(() {
+          _permissionResult = result;
+        });
+        // 权限已授予，初始化文件加载
+        final notifier = ref.read(localFilePickerProvider.notifier);
+        notifier.reset();
+        notifier.initialize();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// 请求权限并初始化
+  Future<void> _requestPermissionAndInitialize() async {
+    final result = await PermissionUtils.requestStoragePermission();
+
+    if (!mounted) return;
+
+    setState(() {
+      _permissionResult = result;
+    });
+
+    if (result.isGranted) {
       final notifier = ref.read(localFilePickerProvider.notifier);
       notifier.reset();
       notifier.initialize();
-    });
+    }
   }
 
   @override
@@ -161,13 +222,42 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage> {
     final appColors = AppColors.of(context);
     final hintColor = appColors?.hintText ?? const Color(0xFF9AA2AE);
 
+    // 权限检查中
+    if (_permissionResult == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    // 权限未授予（使用统一的权限错误 UI）
+    if (!_permissionResult!.isGranted) {
+      return PermissionDeniedView(
+        permissionType: PermissionType.storage,
+        permissionResult: _permissionResult,
+        onRequestPermission: _requestPermissionAndInitialize,
+      );
+    }
+
     // 加载中
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    // 错误状态
+    // 错误状态（使用统一的权限错误 UI）
     if (state.error != null) {
+      // 判断是否是权限相关错误
+      final isPermissionError =
+          state.error!.contains('权限') ||
+          state.error!.contains('Permission') ||
+          state.error!.contains('denied');
+      if (isPermissionError) {
+        return PermissionDeniedView(
+          permissionType: PermissionType.storage,
+          message: state.error,
+          onRequestPermission: _requestPermissionAndInitialize,
+          showOpenSettings: true,
+        );
+      }
+
+      // 其他错误
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -183,11 +273,6 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage> {
             ElevatedButton(
               onPressed: () => notifier.initialize(),
               child: const Text('重试'),
-            ),
-            SizedBox(height: 12.h),
-            ElevatedButton(
-              onPressed: () => openAppSettings(),
-              child: const Text('打开设置授予“所有文件访问”权限'),
             ),
           ],
         ),

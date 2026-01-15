@@ -7,15 +7,20 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/services/nas/nas_api.dart';
 import '../../../core/providers/connection_provider.dart';
+import '../../../core/services/nas/nas_bridge.dart';
 import 'package:pool/pool.dart'; // 滑动窗口并发
 
-// 配置常量 - LAN 模式
-const int kChunkSizeLan = 20 * 1024 * 1024; // 20MB 分片 (局域网)
-const int kMaxConcurrencyLan = 3; // 并发数 (局域网)
+// 配置常量 - LAN 模式（内网直连，高带宽低延迟）
+const int kChunkSizeLan = 20 * 1024 * 1024; // 20MB 分片
+const int kMaxConcurrencyLan = 3; // 并发数
 
-// 配置常量 - Relay 模式 (中继连接限制更严格)
-const int kChunkSizeRelay = 4 * 1024 * 1024; // 2MB 分片 (中继)
-const int kMaxConcurrencyRelay = 2; // 串行上传 (中继)
+// 配置常量 - Holepunch 模式（打洞直连，公网 P2P，带宽同样充足）
+const int kChunkSizeHolepunch = 5 * 1024 * 1024; // 20MB 分片（和 LAN 一样）
+const int kMaxConcurrencyHolepunch = 4; // 并发数（和 LAN 一样）
+
+// 配置常量 - Relay 模式（中继连接，带宽受限于中继服务器）
+const int kChunkSizeRelay = 4 * 1024 * 1024; // 2MB 分片
+const int kMaxConcurrencyRelay = 2; // 串行上传
 
 // 回调定义
 typedef ProgressCallback = void Function(double progress, String speed);
@@ -156,12 +161,16 @@ class FileUploader {
     final fileSize = await file.length();
     final fileName = file.uri.pathSegments.last;
 
-    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
-    final chunkSize = isRelay ? kChunkSizeRelay : kChunkSizeLan;
-    final maxConcurrency = isRelay ? kMaxConcurrencyRelay : kMaxConcurrencyLan;
+    // 获取实际连接类型（区分 LAN、打洞直连、中继）
+    final connectionInfo = await NasBridge.getConnectionInfo();
+    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+
+    final (chunkSize, maxConcurrency, modeLabel) = _getUploadParams(
+      connectionType,
+    );
 
     debugPrint(
-      '上传模式: ${isRelay ? "中继" : "局域网"}, 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
+      '上传模式: $modeLabel ($connectionType), 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
     );
 
     final totalChunks = (fileSize / chunkSize).ceil();
@@ -210,13 +219,16 @@ class FileUploader {
     final fileSize = await file.length();
     final fileName = file.uri.pathSegments.last;
 
-    // 根据连接类型选择分片大小
-    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
-    final chunkSize = isRelay ? kChunkSizeRelay : kChunkSizeLan;
-    final maxConcurrency = isRelay ? kMaxConcurrencyRelay : kMaxConcurrencyLan;
+    // 获取实际连接类型（区分 LAN、打洞直连、中继）
+    final connectionInfo = await NasBridge.getConnectionInfo();
+    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+
+    final (chunkSize, maxConcurrency, modeLabel) = _getUploadParams(
+      connectionType,
+    );
 
     debugPrint(
-      '上传模式: ${isRelay ? "中继" : "局域网"}, 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
+      '上传模式: $modeLabel ($connectionType), 分片大小: ${chunkSize ~/ 1024 ~/ 1024}MB, 并发数: $maxConcurrency',
     );
 
     final totalChunks = (fileSize / chunkSize).ceil();
@@ -529,9 +541,10 @@ class FileUploader {
     int chunkSize,
   ) async {
     int retryCount = 0;
-    // 中继模式下增加重试次数
-    final isRelay = getConnectionStatus() == ConnectionStatus.connectedRelay;
-    final maxRetries = isRelay ? 5 : 3; // 中继模式5次，局域网3次
+    // 根据连接类型设置重试次数：中继5次，打洞4次，局域网3次
+    final connectionInfo = await NasBridge.getConnectionInfo();
+    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+    final maxRetries = _getMaxRetries(connectionType);
 
     // 打开文件句柄
     final raf = await file.open(mode: FileMode.read);
@@ -634,6 +647,37 @@ class FileUploader {
 
     if (status != 'completed') {
       throw Exception('合并状态异常: $status - $message');
+    }
+  }
+
+  // ----------------------------------------------------------------
+  // 辅助方法：根据连接类型获取上传参数
+  // ----------------------------------------------------------------
+
+  /// 根据连接类型返回 (分片大小, 并发数, 模式标签)
+  static (int, int, String) _getUploadParams(String connectionType) {
+    switch (connectionType) {
+      case 'direct_lan':
+        // 内网直连：高带宽低延迟
+        return (kChunkSizeLan, kMaxConcurrencyLan, '局域网');
+      case 'direct_holepunch':
+        // 打洞直连：公网带宽，介于 LAN 和 Relay 之间
+        return (kChunkSizeHolepunch, kMaxConcurrencyHolepunch, '打洞直连');
+      default:
+        // 中继连接：带宽受限
+        return (kChunkSizeRelay, kMaxConcurrencyRelay, '中继');
+    }
+  }
+
+  /// 根据连接类型返回最大重试次数
+  static int _getMaxRetries(String connectionType) {
+    switch (connectionType) {
+      case 'direct_lan':
+        return 3; // 局域网稳定，3次足够
+      case 'direct_holepunch':
+        return 4; // 打洞直连可能有波动
+      default:
+        return 5; // 中继连接不稳定，多重试
     }
   }
 }

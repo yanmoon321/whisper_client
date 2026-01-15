@@ -65,29 +65,53 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
     state = state.copyWith(isLoading: true, error: null);
 
     try {
-      // 请求权限
-      final hasPermission = await _mediaService.requestPermission();
-      if (!hasPermission) {
-        state = state.copyWith(isLoading: false, error: '需要相册访问权限');
+      // 请求权限（使用统一的权限工具类）
+      final permissionResult = await _mediaService.requestPermissionExtended();
+      if (!permissionResult.isGranted) {
+        final errorMsg = permissionResult.needOpenSettings
+            ? '需要相册访问权限，请在设置中开启'
+            : '需要相册访问权限';
+        state = state.copyWith(isLoading: false, error: errorMsg);
         return;
       }
 
-      // 并行加载：首页数据和相册列表同时进行
-      final assetsFuture = _loadFirstPageAssets();
-      final albumsFuture = _mediaService.getAlbumsLazy(_mediaType);
-
-      // 等待首页数据（优先显示）
-      await assetsFuture;
-
-      // 相册列表在后台加载完成后更新
-      albumsFuture.then((albums) {
-        state = state.copyWith(albums: albums);
-        debugPrint('[MediaPickerNotifier] loadAlbums: count=${albums.length}');
-      });
+      await _loadAlbumsInternal();
     } catch (e) {
       debugPrint('[MediaPickerNotifier] loadAlbums error: $e');
       state = state.copyWith(isLoading: false, error: '加载相册失败: $e');
     }
+  }
+
+  /// 加载相册列表（不检查权限，由调用方负责权限检查）
+  ///
+  /// 用于页面级别已经处理过权限的场景
+  Future<void> loadAlbumsWithoutPermissionCheck() async {
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      await _loadAlbumsInternal();
+    } catch (e) {
+      debugPrint(
+        '[MediaPickerNotifier] loadAlbumsWithoutPermissionCheck error: $e',
+      );
+      state = state.copyWith(isLoading: false, error: '加载相册失败: $e');
+    }
+  }
+
+  /// 内部加载相册逻辑
+  Future<void> _loadAlbumsInternal() async {
+    // 并行加载：首页数据和相册列表同时进行
+    final assetsFuture = _loadFirstPageAssets();
+    final albumsFuture = _mediaService.getAlbumsLazy(_mediaType);
+
+    // 等待首页数据（优先显示）
+    await assetsFuture;
+
+    // 相册列表在后台加载完成后更新
+    albumsFuture.then((albums) {
+      state = state.copyWith(albums: albums);
+      debugPrint('[MediaPickerNotifier] loadAlbums: count=${albums.length}');
+    });
   }
 
   /// 加载首页数据

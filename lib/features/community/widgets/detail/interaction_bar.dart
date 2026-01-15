@@ -36,6 +36,9 @@ class InteractionBar extends StatelessWidget {
   /// 评论输入框提示文字
   final String hintText;
 
+  /// 固定的底部安全区域高度（由父组件缓存传入，避免键盘弹出时变化）
+  final double? fixedBottomPadding;
+
   const InteractionBar({
     super.key,
     this.downloadCount = 0,
@@ -48,14 +51,24 @@ class InteractionBar extends StatelessWidget {
     this.onDownloadTap,
     this.onLikeTap,
     this.hintText = '写个评论',
+    this.fixedBottomPadding,
   });
 
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
+    // 优先使用父组件传入的固定值，否则使用当前 MediaQuery 的值
+    final bottomPadding =
+        fixedBottomPadding ?? MediaQuery.of(context).padding.bottom;
 
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
+      padding: EdgeInsets.only(
+        left: 32.w,
+        right: 32.w,
+        top: 16.h,
+        // 始终保持底部安全区域 padding
+        bottom: 16.h + bottomPadding,
+      ),
       decoration: BoxDecoration(
         color: appColors?.scaffoldBackground,
         border: Border(
@@ -69,44 +82,41 @@ class InteractionBar extends StatelessWidget {
           ),
         ],
       ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            // 评论输入框
-            Expanded(child: _buildCommentInput(appColors)),
-            SizedBox(width: 24.w),
-            // 下载按钮
-            _buildActionButton(
-              icon: Icons.download_outlined,
-              count: downloadCount,
-              isActive: false,
-              isLoading: isDownloading,
-              progress: downloadProgress,
-              onTap: onDownloadTap,
-              appColors: appColors,
-            ),
-            SizedBox(width: 24.w),
-            // 评论按钮
-            _buildActionButton(
-              icon: Icons.chat_bubble_outline,
-              count: commentCount,
-              isActive: false,
-              onTap: onCommentTap,
-              appColors: appColors,
-            ),
-            SizedBox(width: 24.w),
-            // 点赞按钮
-            _buildActionButton(
-              icon: isLiked ? Icons.favorite : Icons.favorite_border,
-              count: likeCount,
-              isActive: isLiked,
-              activeColor: Colors.red,
-              onTap: onLikeTap,
-              appColors: appColors,
-            ),
-          ],
-        ),
+      child: Row(
+        children: [
+          // 评论输入框
+          Expanded(child: _buildCommentInput(appColors)),
+          SizedBox(width: 24.w),
+          // 下载按钮
+          _buildActionButton(
+            icon: Icons.download_outlined,
+            count: downloadCount,
+            isActive: false,
+            isLoading: isDownloading,
+            progress: downloadProgress,
+            onTap: onDownloadTap,
+            appColors: appColors,
+          ),
+          SizedBox(width: 24.w),
+          // 评论按钮
+          _buildActionButton(
+            icon: Icons.chat_bubble_outline,
+            count: commentCount,
+            isActive: false,
+            onTap: onCommentTap,
+            appColors: appColors,
+          ),
+          SizedBox(width: 24.w),
+          // 点赞按钮
+          _buildActionButton(
+            icon: isLiked ? Icons.favorite : Icons.favorite_border,
+            count: likeCount,
+            isActive: isLiked,
+            activeColor: Colors.red,
+            onTap: onLikeTap,
+            appColors: appColors,
+          ),
+        ],
       ),
     );
   }

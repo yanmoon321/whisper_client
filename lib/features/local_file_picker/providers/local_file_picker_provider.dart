@@ -67,8 +67,8 @@ class LocalFilePickerState {
     );
   }
 
-  /// 是否在根目录（内部存储根目录）
-  bool get isAtRoot => currentPath == '/storage/emulated/0';
+  /// 是否在根目录（未初始化或在内部存储根目录）
+  bool get isAtRoot => currentPath.isEmpty || navigationStack.isEmpty;
 
   /// 是否可以返回上级
   bool get canGoBack => navigationStack.isNotEmpty;
@@ -212,7 +212,7 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
   }
 
   /// 全选当前目录的文件
-  void selectAll() {
+  void selectAll({int? maxAdditional}) {
     final allFilePaths = state.files
         .where((f) => !f.isDirectory)
         .map((f) => f.path)
@@ -223,12 +223,34 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
     );
 
     if (allSelected) {
-      // 取消全选
       state = state.copyWith(selectedPaths: {});
-    } else {
-      // 全选
-      state = state.copyWith(selectedPaths: allFilePaths);
+      return;
     }
+
+    if (maxAdditional == null) {
+      state = state.copyWith(selectedPaths: allFilePaths);
+      return;
+    }
+
+    if (maxAdditional <= 0) {
+      return;
+    }
+
+    final currentSelected = Set<String>.from(state.selectedPaths);
+    final unselected = allFilePaths
+        .where((path) => !currentSelected.contains(path))
+        .toList();
+    if (unselected.isEmpty) {
+      return;
+    }
+
+    final allowedCount = maxAdditional < unselected.length
+        ? maxAdditional
+        : unselected.length;
+    final toSelect = unselected.take(allowedCount);
+    currentSelected.addAll(toSelect);
+
+    state = state.copyWith(selectedPaths: currentSelected);
   }
 
   /// 清空选择
@@ -245,6 +267,56 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
   Future<void> refresh() async {
     if (state.currentPath.isEmpty) return;
     await enterDirectory(state.currentPath, name: state.currentName);
+  }
+
+  /// 直接导航到指定路径（用于面包屑跳转）
+  Future<void> navigateToPath(String targetPath) async {
+    const rootPath = '/storage/emulated/0';
+
+    state = state.copyWith(isLoading: true, error: null);
+
+    try {
+      final files = await _service.listDirectory(targetPath);
+      final dirName = targetPath == rootPath
+          ? '内部存储'
+          : targetPath.split('/').last;
+
+      // 重建导航栈
+      final newStack = <String>[];
+      if (targetPath != rootPath) {
+        // 从根目录到目标路径的父目录都加入栈
+        var currentBuildPath = rootPath;
+        final relativePath = targetPath.substring(rootPath.length);
+        final segments = relativePath
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .toList();
+
+        for (var i = 0; i < segments.length - 1; i++) {
+          currentBuildPath = '$currentBuildPath/${segments[i]}';
+          newStack.add(currentBuildPath);
+        }
+        // 根目录也要加入栈（如果不是直接在根目录）
+        if (newStack.isEmpty && segments.isNotEmpty) {
+          newStack.insert(0, rootPath);
+        } else if (newStack.isNotEmpty) {
+          newStack.insert(0, rootPath);
+        }
+      }
+
+      state = state.copyWith(
+        currentPath: targetPath,
+        currentName: dirName,
+        files: files,
+        isLoading: false,
+        navigationStack: newStack,
+      );
+
+      debugPrint('[LocalFilePicker] 导航到: $targetPath, 文件数: ${files.length}');
+    } catch (e) {
+      debugPrint('[LocalFilePicker] 导航失败: $e');
+      state = state.copyWith(isLoading: false, error: '无法访问此目录');
+    }
   }
 
   /// 是否全选

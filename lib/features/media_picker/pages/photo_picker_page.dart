@@ -4,6 +4,8 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/utils/permission_utils.dart';
+import '../../../core/widgets/common/permission_denied_view.dart';
 import '../../files/utils/file_upload_helper.dart';
 import '../providers/media_picker_provider.dart';
 import '../widgets/widgets.dart';
@@ -42,20 +44,79 @@ class PhotoPickerPage extends ConsumerStatefulWidget {
   ConsumerState<PhotoPickerPage> createState() => _PhotoPickerPageState();
 }
 
-class _PhotoPickerPageState extends ConsumerState<PhotoPickerPage> {
+class _PhotoPickerPageState extends ConsumerState<PhotoPickerPage>
+    with WidgetsBindingObserver {
+  /// 权限请求结果
+  PermissionResult? _permissionResult;
+
   @override
   void initState() {
     super.initState();
-    // 页面打开时先重置状态，再加载相册
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final notifier = ref.read(photoPickerProvider.notifier);
-      notifier.reset();
-      notifier.loadAlbums();
+      _requestPermissionAndInitialize();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // 从设置页返回时重新检查权限
+    if (state == AppLifecycleState.resumed) {
+      _checkPermissionOnResume();
+    }
+  }
+
+  /// 应用恢复时检查权限状态（不触发权限请求弹窗）
+  Future<void> _checkPermissionOnResume() async {
+    // 只有在之前权限被拒绝的情况下才重新检查
+    if (_permissionResult != null && !_permissionResult!.isGranted) {
+      debugPrint('[PhotoPickerPage] 应用恢复，检查权限状态...');
+      // 使用 checkMediaPermission 只检查状态，不触发权限请求弹窗
+      final result = await PermissionUtils.checkMediaPermission();
+      debugPrint(
+        '[PhotoPickerPage] 检查结果: ${result.status}, isGranted: ${result.isGranted}',
+      );
+
+      if (!mounted) return;
+
+      // 只有当权限状态变化时才更新
+      if (result.isGranted && !_permissionResult!.isGranted) {
+        setState(() {
+          _permissionResult = result;
+        });
+        // 权限已授予，初始化媒体加载
+        final notifier = ref.read(photoPickerProvider.notifier);
+        notifier.reset();
+        notifier.loadAlbumsWithoutPermissionCheck();
+      }
+    }
+  }
+
+  /// 请求权限并初始化
+  Future<void> _requestPermissionAndInitialize() async {
+    debugPrint('[PhotoPickerPage] 开始请求媒体权限...');
+    final result = await PermissionUtils.requestMediaPermission();
+    debugPrint(
+      '[PhotoPickerPage] 权限结果: ${result.status}, isGranted: ${result.isGranted}',
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      _permissionResult = result;
+    });
+
+    if (result.isGranted) {
+      final notifier = ref.read(photoPickerProvider.notifier);
+      notifier.reset();
+      notifier.loadAlbumsWithoutPermissionCheck();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // 页面退出时清理缩略图缓存
     MediaGrid.clearCache();
     super.dispose();
@@ -174,12 +235,26 @@ class _PhotoPickerPageState extends ConsumerState<PhotoPickerPage> {
     final appColors = AppColors.of(context);
     final hintColor = appColors?.hintText ?? const Color(0xFF9AA2AE);
 
+    // 权限检查中
+    if (_permissionResult == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    // 权限未授予（使用统一的权限错误 UI）
+    if (!_permissionResult!.isGranted) {
+      return PermissionDeniedView(
+        permissionType: PermissionType.media,
+        permissionResult: _permissionResult,
+        onRequestPermission: _requestPermissionAndInitialize,
+      );
+    }
+
     // 加载中
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    // 错误状态
+    // Provider 错误状态（非权限错误）
     if (state.error != null) {
       return Center(
         child: Column(
@@ -194,7 +269,7 @@ class _PhotoPickerPageState extends ConsumerState<PhotoPickerPage> {
             ),
             SizedBox(height: 24.h),
             ElevatedButton(
-              onPressed: () => notifier.loadAlbums(),
+              onPressed: () => notifier.loadAlbumsWithoutPermissionCheck(),
               child: const Text('重试'),
             ),
           ],

@@ -34,7 +34,15 @@ class PostDetailPage extends ConsumerStatefulWidget {
 class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   final TextEditingController _commentController = TextEditingController();
   final FocusNode _commentFocusNode = FocusNode();
+
+  /// 回复目标用户名（用于显示提示）
   String? _replyToUser;
+
+  /// 回复的一级评论ID（如果是回复二级评论，需要传给后端）
+  String? _replyToCommentId;
+
+  /// 缓存的底部安全区域高度（避免键盘弹出时变化）
+  double? _cachedBottomPadding;
 
   @override
   void initState() {
@@ -43,6 +51,13 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       if (!mounted) return;
       ref.read(postDetailProvider.notifier).setPost(widget.post);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 只在第一次时缓存底部安全区域高度
+    _cachedBottomPadding ??= MediaQuery.of(context).padding.bottom;
   }
 
   @override
@@ -60,11 +75,14 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
     return Scaffold(
       backgroundColor: appColors?.scaffoldBackground,
+      // 禁止 Scaffold 响应键盘弹出调整布局
+      // 这样弹出评论弹窗时，底部栏不会因键盘而移动
+      resizeToAvoidBottomInset: false,
       body: Column(
         children: [
           // 顶部导航栏
           _buildAppBar(context, post, appColors),
-          // 内容区域（不再依赖 isLoading 显示整页 loading，让各部分独立加载）
+          // 内容区域
           Expanded(child: _buildContent(context, post, state, appColors)),
           // 底部互动栏
           _buildBottomBar(context, state, appColors),
@@ -225,11 +243,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               hasMore: state.hasMoreComments,
               likedCommentIds: state.likedCommentIds,
               onReplyTap: _handleReplyTap,
+              onReplySubCommentTap: _handleReplySubCommentTap,
               onLikeTap: _handleCommentLikeTap,
               onUserTap: (comment) =>
                   _navigateToUserProfile(comment.commentUsername),
               onLoadMore: () =>
                   ref.read(postDetailProvider.notifier).loadMoreComments(),
+              onToggleSubComments: (commentId) => ref
+                  .read(postDetailProvider.notifier)
+                  .toggleSubComments(commentId),
             ),
             // 底部安全区域
             SizedBox(height: 32.h),
@@ -338,6 +360,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       isDownloading: state.isDownloading,
       downloadProgress: state.downloadProgress,
       hintText: _replyToUser != null ? '回复 @$_replyToUser' : '写个评论',
+      // 传入缓存的底部安全区域高度，避免键盘弹出时变化
+      fixedBottomPadding: _cachedBottomPadding,
       onCommentTap: () => _showCommentInput(context, appColors),
       onDownloadTap: () =>
           ref.read(postDetailProvider.notifier).downloadMedia(),
@@ -350,14 +374,21 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      // 不使用 useRootNavigator，让弹窗在当前页面的 Scaffold 上显示
+      // 这样 resizeToAvoidBottomInset: false 才能生效
+      useRootNavigator: false,
+      // 设置遮罩层为半透明黑色
+      barrierColor: Colors.black54,
+      // 禁用拖拽关闭，减少动画复杂度
+      enableDrag: false,
       backgroundColor: appColors?.scaffoldBackground,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(32.r)),
       ),
-      builder: (context) {
+      builder: (sheetContext) {
         return Padding(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
+            bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
           ),
           child: Container(
             padding: EdgeInsets.all(32.w),
@@ -368,7 +399,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
                 TextField(
                   controller: _commentController,
                   focusNode: _commentFocusNode,
-                  autofocus: true,
+                  autofocus: true, // 自动聚焦弹出键盘
                   maxLines: 4,
                   minLines: 1,
                   decoration: InputDecoration(
@@ -412,8 +443,11 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
                     if (_replyToUser != null)
                       TextButton(
                         onPressed: () {
-                          setState(() => _replyToUser = null);
-                          Navigator.pop(context);
+                          setState(() {
+                            _replyToUser = null;
+                            _replyToCommentId = null;
+                          });
+                          Navigator.pop(sheetContext);
                         },
                         child: Text(
                           '取消回复',
@@ -425,7 +459,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
                       ),
                     SizedBox(width: 16.w),
                     ElevatedButton(
-                      onPressed: () => _submitComment(context),
+                      onPressed: () => _submitComment(sheetContext),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: appColors?.primaryBlue,
                         foregroundColor: Colors.white,
@@ -449,7 +483,10 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     ).then((_) {
       // 关闭时清除回复状态
       if (mounted) {
-        setState(() => _replyToUser = null);
+        setState(() {
+          _replyToUser = null;
+          _replyToCommentId = null;
+        });
       }
     });
   }
@@ -462,24 +499,45 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       return;
     }
 
-    // 如果是回复，添加@前缀
-    final finalContent = _replyToUser != null
-        ? '@$_replyToUser $content'
-        : content;
+    // 保存当前回复状态（用于后续逻辑）
+    final isReplyToComment = _replyToCommentId != null && _replyToUser != null;
+    final targetCommentId = _replyToCommentId;
 
-    final success = await ref
-        .read(postDetailProvider.notifier)
-        .addComment(finalContent);
+    bool success;
+
+    if (isReplyToComment) {
+      // 回复评论（二级评论）
+      success = await ref
+          .read(postDetailProvider.notifier)
+          .replyToComment(
+            commentId: _replyToCommentId!,
+            replyToUsername: _replyToUser!,
+            content: content,
+          );
+    } else {
+      // 回复帖子（一级评论）
+      success = await ref.read(postDetailProvider.notifier).addComment(content);
+    }
 
     if (mounted) {
       if (success) {
         _commentController.clear();
-        setState(() => _replyToUser = null);
+        setState(() {
+          _replyToUser = null;
+          _replyToCommentId = null;
+        });
         Navigator.pop(this.context);
-        AppToast.success('评论发送成功');
+        AppToast.success(isReplyToComment ? '回复发送成功' : '评论发送成功');
+
+        // 如果是回复评论，自动展开该评论的二级评论列表
+        if (isReplyToComment && targetCommentId != null) {
+          ref
+              .read(postDetailProvider.notifier)
+              .loadSubComments(targetCommentId);
+        }
       } else {
         final error = ref.read(postDetailProvider).error;
-        AppToast.error(error ?? '评论发送失败');
+        AppToast.error(error ?? '发送失败');
       }
     }
   }
@@ -517,9 +575,21 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     AppToast.info('搜索话题: #$tag');
   }
 
-  /// 处理回复点击
+  /// 处理回复一级评论点击
   void _handleReplyTap(Comment comment) {
-    setState(() => _replyToUser = comment.commentUsername);
+    setState(() {
+      _replyToUser = comment.commentUsername;
+      _replyToCommentId = comment.id;
+    });
+    _showCommentInput(context, AppColors.of(context));
+  }
+
+  /// 处理回复二级评论点击
+  void _handleReplySubCommentTap(String commentId, String replyToUsername) {
+    setState(() {
+      _replyToUser = replyToUsername;
+      _replyToCommentId = commentId;
+    });
     _showCommentInput(context, AppColors.of(context));
   }
 
