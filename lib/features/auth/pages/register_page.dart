@@ -111,7 +111,13 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
+          padding: EdgeInsets.zero,
+          iconSize: 24,
+          icon: const Icon(
+            Icons.arrow_back_ios_new,
+            color: Colors.black,
+            size: 24,
+          ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         titleTextStyle: const TextStyle(

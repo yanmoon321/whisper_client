@@ -11,6 +11,13 @@ import 'file_image_cache_database.dart';
 
 /// Drift(SQLite) 实现的文件管理缓存元数据存储
 class DriftFileCacheMetadataStore implements CacheMetadataStore {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   static const int _schemaVersion = 1;
 
   late final FileImageCacheDatabase _db;
@@ -40,14 +47,14 @@ class DriftFileCacheMetadataStore implements CacheMetadataStore {
   }
 
   void _logInitialization() {
-    debugPrint(
+    _log(
       '[DriftFileCacheMetadataStore] 初始化完成，'
       '总大小: ${(_cachedTotalBytes / 1024 / 1024).toStringAsFixed(2)} MB',
     );
 
     if (_lastMigrationResult != null) {
       final result = _lastMigrationResult!;
-      debugPrint(
+      _log(
         '[DriftFileCacheMetadataStore] 迁移记录: '
         'v${result.fromVersion} -> v${result.toVersion}, '
         '成功: ${result.success}, '

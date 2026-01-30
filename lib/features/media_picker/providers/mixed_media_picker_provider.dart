@@ -27,8 +27,9 @@ class MixedMediaPickerState {
   /// 日期分组列表
   final List<DateGroup> dateGroups;
 
-  /// 选中的资源ID列表（有序，用于显示序号）
-  final List<String> selectedIds;
+  /// 选中的资源有序列表（ID -> MediaAsset）
+  /// 使用 LinkedHashMap 保持插入顺序，支持跨相册选择
+  final Map<String, MediaAsset> selectedAssets;
 
   /// 是否正在加载
   final bool isLoading;
@@ -43,18 +44,21 @@ class MixedMediaPickerState {
     this.albums = const [],
     this.currentAlbum,
     this.dateGroups = const [],
-    this.selectedIds = const [],
+    this.selectedAssets = const {},
     this.isLoading = true,
     this.error,
     this.maxCount = 9,
   });
+
+  /// 选中的资源 ID 列表（有序，兼容旧代码）
+  List<String> get selectedIds => selectedAssets.keys.toList();
 
   MixedMediaPickerState copyWith({
     List<Album>? albums,
     Album? currentAlbum,
     bool clearCurrentAlbum = false,
     List<DateGroup>? dateGroups,
-    List<String>? selectedIds,
+    Map<String, MediaAsset>? selectedAssets,
     bool? isLoading,
     String? error,
     bool clearError = false,
@@ -66,7 +70,7 @@ class MixedMediaPickerState {
           ? null
           : (currentAlbum ?? this.currentAlbum),
       dateGroups: dateGroups ?? this.dateGroups,
-      selectedIds: selectedIds ?? this.selectedIds,
+      selectedAssets: selectedAssets ?? this.selectedAssets,
       isLoading: isLoading ?? this.isLoading,
       error: clearError ? null : (error ?? this.error),
       maxCount: maxCount ?? this.maxCount,
@@ -75,12 +79,31 @@ class MixedMediaPickerState {
 
   /// 获取资源的选中序号（从1开始），未选中返回null
   int? getSelectionOrder(String assetId) {
-    final index = selectedIds.indexOf(assetId);
+    final ids = selectedIds;
+    final index = ids.indexOf(assetId);
     return index >= 0 ? index + 1 : null;
   }
 
   /// 是否可以继续选择
-  bool get canSelectMore => selectedIds.length < maxCount;
+  bool get canSelectMore => selectedAssets.length < maxCount;
+
+  /// 获取指定相册中已选中的资源数量
+  ///
+  /// [albumId] 相册 ID，null 表示 "全部" 相册
+  int getSelectedCountInAlbum(String? albumId) {
+    if (albumId == null) {
+      return selectedAssets.length;
+    }
+    // 统计属于该相册的选中资源数量
+    // albumId 通常是完整路径如 "/storage/emulated/0/DCIM/Camera"
+    // relativePath 是相对路径如 "DCIM/Camera"
+    return selectedAssets.values.where((asset) {
+      final relativePath = asset.entity.relativePath;
+      if (relativePath == null) return false;
+      return albumId.contains(relativePath) ||
+          relativePath.contains(albumId.split('/').last);
+    }).length;
+  }
 }
 
 /// 混合媒体选择器 Notifier
@@ -105,7 +128,7 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
   /// forceRefresh 为 true 时强制重新请求权限和加载数据
   Future<void> initialize({
     int maxCount = 9,
-    List<String>? preselectedIds,
+    Map<String, MediaAsset>? preselectedAssets,
     bool preserveSelection = false,
     bool forceRefresh = false,
   }) async {
@@ -118,7 +141,7 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
     state = MixedMediaPickerState(
       isLoading: true,
       maxCount: maxCount,
-      selectedIds: preselectedIds ?? [],
+      selectedAssets: preselectedAssets ?? {},
     );
 
     try {
@@ -290,40 +313,43 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
 
   bool get hasMore => _hasMore;
 
-  /// 切换选择状态（有序列表）
+  /// 切换选择状态（有序 Map）
   void toggleSelection(String assetId) {
-    final newSelectedIds = List<String>.from(state.selectedIds);
+    // 使用 LinkedHashMap 保持插入顺序
+    final newSelectedAssets = Map<String, MediaAsset>.of(state.selectedAssets);
 
-    if (newSelectedIds.contains(assetId)) {
-      newSelectedIds.remove(assetId);
+    if (newSelectedAssets.containsKey(assetId)) {
+      newSelectedAssets.remove(assetId);
     } else {
-      if (newSelectedIds.length < state.maxCount) {
-        newSelectedIds.add(assetId);
-      }
-    }
-
-    state = state.copyWith(selectedIds: newSelectedIds);
-  }
-
-  /// 获取选中的资源列表（按选中顺序）
-  List<MediaAsset> getSelectedAssets() {
-    final result = <MediaAsset>[];
-    for (final id in state.selectedIds) {
-      for (final group in state.dateGroups) {
-        for (final asset in group.assets) {
-          if (asset.id == id) {
-            result.add(asset);
-            break;
+      if (newSelectedAssets.length < state.maxCount) {
+        // 从当前 dateGroups 中查找资源
+        MediaAsset? asset;
+        for (final group in state.dateGroups) {
+          for (final a in group.assets) {
+            if (a.id == assetId) {
+              asset = a;
+              break;
+            }
           }
+          if (asset != null) break;
+        }
+        if (asset != null) {
+          newSelectedAssets[assetId] = asset;
         }
       }
     }
-    return result;
+
+    state = state.copyWith(selectedAssets: newSelectedAssets);
+  }
+
+  /// 获取选中的资源列表（按选中顺序，跨相册）
+  List<MediaAsset> getSelectedAssets() {
+    return state.selectedAssets.values.toList();
   }
 
   /// 清空选择
   void clearSelection() {
-    state = state.copyWith(selectedIds: []);
+    state = state.copyWith(selectedAssets: {});
   }
 
   /// 获取当前相册名称
@@ -343,12 +369,23 @@ class MixedMediaPickerNotifier extends Notifier<MixedMediaPickerState> {
     if (state.maxCount == newMaxCount) return;
 
     // 如果当前选中数量超过新的限制，需要移除多余的选择
-    final currentSelected = state.selectedIds;
+    final currentSelected = state.selectedAssets;
     if (currentSelected.length > newMaxCount) {
-      final trimmedIds = currentSelected.take(newMaxCount).toList();
-      state = state.copyWith(maxCount: newMaxCount, selectedIds: trimmedIds);
+      // 保留前 newMaxCount 个选择
+      final trimmedAssets = Map<String, MediaAsset>.fromEntries(
+        currentSelected.entries.take(newMaxCount),
+      );
+      state = state.copyWith(
+        maxCount: newMaxCount,
+        selectedAssets: trimmedAssets,
+      );
     } else {
       state = state.copyWith(maxCount: newMaxCount);
     }
+  }
+
+  /// 获取指定相册中已选中的资源数量
+  int getSelectedCountInAlbum(String? albumId) {
+    return state.getSelectedCountInAlbum(albumId);
   }
 }

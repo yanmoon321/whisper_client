@@ -4,17 +4,22 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 class FileToolbar extends StatelessWidget {
   final bool isGridMode;
   final ValueChanged<bool> onModeChange; // true=grid, false=list
+  final bool isSelectionMode;
+  final bool canSelect;
   final VoidCallback onSelectTap;
 
   const FileToolbar({
     super.key,
     required this.isGridMode,
     required this.onModeChange,
+    required this.isSelectionMode,
+    required this.canSelect,
     required this.onSelectTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final selectionEnabled = isSelectionMode || canSelect;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -28,11 +33,24 @@ class FileToolbar extends StatelessWidget {
               onTap: () => onModeChange(!isGridMode),
             ),
             SizedBox(width: 12.w),
-            _modeButton(
-              context,
-              icon: Icons.check_circle_outline,
-              selected: false,
-              onTap: onSelectTap,
+            Opacity(
+              opacity: selectionEnabled ? 1 : 0.4,
+              child: Tooltip(
+                message: isSelectionMode ? '退出选择' : '选择',
+                child: Semantics(
+                  button: true,
+                  enabled: selectionEnabled,
+                  label: isSelectionMode ? '退出选择模式' : '进入选择模式',
+                  child: _modeButton(
+                    context,
+                    icon: isSelectionMode
+                        ? Icons.close
+                        : Icons.check_circle_outline,
+                    selected: isSelectionMode,
+                    onTap: selectionEnabled ? onSelectTap : null,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -46,7 +64,7 @@ class FileToolbar extends StatelessWidget {
     BuildContext context, {
     required IconData icon,
     required bool selected,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return InkWell(
       borderRadius: BorderRadius.circular(12.r),

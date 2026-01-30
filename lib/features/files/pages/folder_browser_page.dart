@@ -145,11 +145,6 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
       } else {
         newSelectedIds.add(node.nodeid);
       }
-      // 如果没有选中任何节点，自动退出选择模式
-      if (newSelectedIds.isEmpty) {
-        _isSelectionMode = false;
-        ref.read(fileSelectionProvider.notifier).set(false);
-      }
       _selectedNodeIds = newSelectedIds;
     });
   }
@@ -477,9 +472,10 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
     final segs = _segments;
     final child = Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+        leading: CommonBackButton(
           onPressed: _goBack,
+          size: 46.r,
+          padding: EdgeInsets.zero,
         ),
         // title: Text(
         //   segs.isNotEmpty ? segs.last : widget.rootLabel,
@@ -520,7 +516,13 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
               onModeChange: (mode) {
                 ref.read(fileBrowserProvider.notifier).setViewMode(mode);
               },
+              isSelectionMode: _isSelectionMode,
+              canSelect: _nodes.isNotEmpty,
               onSelectTap: () {
+                if (_isSelectionMode) {
+                  _exitSelectionMode();
+                  return;
+                }
                 if (_nodes.isNotEmpty) {
                   _enterSelectionMode();
                 }
@@ -618,6 +620,7 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
           SelectionTopBar(
             isSelectionMode: _isSelectionMode,
             selectedCount: _selectedNodeIds.length,
+            totalCount: _nodes.length,
             topPadding: MediaQuery.of(context).viewPadding.top,
             onCancel: _exitSelectionMode,
             onSelectAll: _selectAll,

@@ -14,58 +14,39 @@ class TransmissionPage extends StatefulWidget {
 }
 
 class _TransmissionPageState extends State<TransmissionPage> {
-  late PageController _pageController;
-  late int _currentTabIndex;
-
-  @override
-  void initState() {
-    super.initState();
-    _currentTabIndex = widget.initialTabIndex;
-    _pageController = PageController(initialPage: widget.initialTabIndex);
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
 
-    return Scaffold(
-      backgroundColor: appColors?.scaffoldBackground,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildAppBar(appColors),
-            _buildTabBar(appColors),
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                onPageChanged: (index) {
-                  setState(() => _currentTabIndex = index);
-                },
-                children: [
-                  // 下载列表
-                  _buildEmptyState(
-                    context,
-                    '暂无下载任务',
-                    Icons.cloud_download_outlined,
-                  ),
-                  // 上传列表
-                  const UploadTaskList(),
-                  // 外部传输列表
-                  _buildEmptyState(
-                    context,
-                    '暂无外部传输任务',
-                    Icons.swap_horiz_outlined,
-                  ),
-                ],
+    return DefaultTabController(
+      length: 3,
+      initialIndex: widget.initialTabIndex,
+      child: Scaffold(
+        backgroundColor: appColors?.scaffoldBackground,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildAppBar(appColors),
+              _buildTabBar(appColors),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _buildEmptyState(
+                      context,
+                      '暂无下载任务',
+                      Icons.cloud_download_outlined,
+                    ),
+                    const UploadTaskList(),
+                    _buildEmptyState(
+                      context,
+                      '暂无外部传输任务',
+                      Icons.swap_horiz_outlined,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -80,8 +61,8 @@ class _TransmissionPageState extends State<TransmissionPage> {
           GestureDetector(
             onTap: () => Navigator.pop(context),
             child: Icon(
-              Icons.arrow_back_ios,
-              size: 40.r,
+              Icons.arrow_back_ios_new,
+              size: 46.r,
               color: appColors?.iconColor ?? const Color(0xFF1F2329),
             ),
           ),
@@ -100,57 +81,45 @@ class _TransmissionPageState extends State<TransmissionPage> {
   }
 
   Widget _buildTabBar(AppColors? appColors) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        _buildTabItem('下载', 0, appColors),
-        _buildTabItem('上传', 1, appColors),
-        _buildTabItem('外部传输', 2, appColors),
-      ],
-    );
-  }
+    final selectedColor =
+        appColors?.defaultTextColor ?? const Color(0xFF1F2329);
+    final unselectedColor =
+        appColors?.explainTextColor ?? const Color(0xFF6C737E);
 
-  Widget _buildTabItem(String title, int index, AppColors? appColors) {
-    final isSelected = _currentTabIndex == index;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        setState(() => _currentTabIndex = index);
-        _pageController.animateToPage(
-          index,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-        );
-      },
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 20.h),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 30.sp,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                color: isSelected
-                    ? (appColors?.defaultTextColor ?? const Color(0xFF1F2329))
-                    : (appColors?.explainTextColor ?? const Color(0xFF6C737E)),
-              ),
-            ),
-            SizedBox(height: 8.h),
-            Container(
-              width: 40.w,
-              height: 4.h,
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? (appColors?.defaultTextColor ?? const Color(0xFF1F2329))
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(2.r),
-              ),
-            ),
-          ],
-        ),
+    return TabBar(
+      isScrollable: false,
+      labelColor: selectedColor,
+      dividerColor: Colors.transparent, //透明颜色divider线
+      unselectedLabelColor: unselectedColor,
+      indicatorColor: Colors.transparent, //透明颜色指示器
+      labelStyle: TextStyle(fontSize: 30.sp, fontWeight: FontWeight.w600),
+      unselectedLabelStyle: TextStyle(
+        fontSize: 30.sp,
+        fontWeight: FontWeight.w400,
       ),
+      tabs: [
+        Tab(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 20.h),
+            child: const Align(alignment: Alignment.center, child: Text('下载')),
+          ),
+        ),
+        Tab(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 20.h),
+            child: const Align(alignment: Alignment.center, child: Text('上传')),
+          ),
+        ),
+        Tab(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 20.h),
+            child: const Align(
+              alignment: Alignment.center,
+              child: Text('外部传输'),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

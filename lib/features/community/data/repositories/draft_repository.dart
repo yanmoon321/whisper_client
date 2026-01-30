@@ -132,6 +132,7 @@ class DraftRepository {
           draftId: Value(savedDraftId),
           mediaType: Value(item.mediaType.name),
           nasPath: Value(item.path),
+          storageUuid: Value(item.storageUuid),
           fileName: Value(item.fileName),
           fileType: Value(item.fileType),
           thumbnailPath: Value(thumbnailPath),
@@ -141,6 +142,15 @@ class DraftRepository {
           sortOrder: Value(i),
           attachmentId: Value(item.id),
           usage: const Value('carousel'),
+          source: Value(item.source.toJson()),
+          fileUuidName: Value(item.fileUuidName),
+          localFilePath: Value(item.localFilePath),
+          hasUploadError: Value(
+            item.hasUploadError ||
+                item.isUploading ||
+                (item.source == AttachmentSourceType.local &&
+                    (item.fileUuidName == null || item.fileUuidName!.isEmpty)),
+          ),
         ),
       );
     }
@@ -170,6 +180,7 @@ class DraftRepository {
           draftId: Value(savedDraftId),
           mediaType: Value(item.mediaType.name),
           nasPath: Value(item.path),
+          storageUuid: Value(item.storageUuid),
           fileName: Value(item.fileName),
           fileType: Value(item.fileType),
           thumbnailPath: Value(thumbnailPath),
@@ -179,6 +190,15 @@ class DraftRepository {
           sortOrder: Value(carouselItems.length + i),
           attachmentId: Value(item.id),
           usage: const Value('attach'),
+          source: Value(item.source.toJson()),
+          fileUuidName: Value(item.fileUuidName),
+          localFilePath: Value(item.localFilePath),
+          hasUploadError: Value(
+            item.hasUploadError ||
+                item.isUploading ||
+                (item.source == AttachmentSourceType.local &&
+                    (item.fileUuidName == null || item.fileUuidName!.isEmpty)),
+          ),
         ),
       );
     }
@@ -436,12 +456,18 @@ class DraftRepository {
         PostAttachment(
           id: row.attachmentId,
           path: row.nasPath,
+          storageUuid: row.storageUuid,
           fileName: row.fileName,
           fileType: row.fileType,
           width: row.width,
           height: row.height,
           thumbnailData: thumbnailData,
           overrideMediaType: MediaType.fromString(row.mediaType),
+          source: AttachmentSourceType.fromString(row.source),
+          usage: AttachmentUsageType.fromString(row.usage),
+          fileUuidName: row.fileUuidName,
+          localFilePath: row.localFilePath,
+          hasUploadError: row.hasUploadError,
         ),
       );
     }

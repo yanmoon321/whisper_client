@@ -32,6 +32,13 @@ import 'models/image_cache_config.dart';
 ///
 /// Requirements: 9.1, 9.3, 9.4
 class PrefetchQueue {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   /// 并发控制池
   final Pool _pool;
 
@@ -81,7 +88,7 @@ class PrefetchQueue {
 
       // 跳过已在队列中的任务（去重）
       if (_pending.contains(pendingKey)) {
-        debugPrint('[PrefetchQueue] 跳过重复任务: $key');
+        _log('[PrefetchQueue] 跳过重复任务: $key');
         continue;
       }
 
@@ -89,7 +96,7 @@ class PrefetchQueue {
       if (cacheService.getFromMemoryCacheSync(key, thumbnail: thumbnail) !=
           null) {
         cacheService.recordPrefetchHit();
-        debugPrint('[PrefetchQueue] 跳过已缓存: $key');
+        _log('[PrefetchQueue] 跳过已缓存: $key');
         continue;
       }
 
@@ -130,7 +137,7 @@ class PrefetchQueue {
     final pendingKey = _buildPendingKey(key, thumbnail);
     if (_pending.contains(pendingKey)) {
       _cancelled.add(pendingKey);
-      debugPrint('[PrefetchQueue] 取消任务: $key');
+      _log('[PrefetchQueue] 取消任务: $key');
     }
   }
 
@@ -149,7 +156,7 @@ class PrefetchQueue {
   /// 标记所有待处理任务为已取消
   void clear() {
     _cancelled.addAll(_pending);
-    debugPrint('[PrefetchQueue] 清空所有任务: ${_pending.length} 个');
+    _log('[PrefetchQueue] 清空所有任务: ${_pending.length} 个');
   }
 
   /// 执行单个预取任务
@@ -165,14 +172,14 @@ class PrefetchQueue {
       try {
         // 检查是否已取消
         if (_cancelled.contains(pendingKey)) {
-          debugPrint('[PrefetchQueue] 任务已取消，跳过: $key');
+          _log('[PrefetchQueue] 任务已取消，跳过: $key');
           return;
         }
 
         // 再次检查缓存（可能在排队期间已被其他请求缓存）
         if (cacheService.getFromMemoryCacheSync(key, thumbnail: thumbnail) !=
             null) {
-          debugPrint('[PrefetchQueue] 排队期间已缓存，跳过: $key');
+          _log('[PrefetchQueue] 排队期间已缓存，跳过: $key');
           return;
         }
 
@@ -183,9 +190,9 @@ class PrefetchQueue {
           downloader: () => downloader(key),
         );
 
-        debugPrint('[PrefetchQueue] 预取完成: $key');
+        _log('[PrefetchQueue] 预取完成: $key');
       } catch (e) {
-        debugPrint('[PrefetchQueue] 预取失败: $key, $e');
+        _log('[PrefetchQueue] 预取失败: $key, $e');
       } finally {
         // 清理状态
         _pending.remove(pendingKey);

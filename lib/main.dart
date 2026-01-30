@@ -184,6 +184,7 @@ class MyApp extends ConsumerWidget {
       designSize: const Size(786, 1704),
       minTextAdapt: true,
       splitScreenMode: true,
+      // useInheritedMediaQuery: false,
       builder: (_, __) {
         return MaterialApp.router(
           routerConfig: router,

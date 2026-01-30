@@ -5,6 +5,7 @@ import '../models/token_payload.dart';
 import '../services/network/dio_factory.dart';
 import '../utils/jwt_utils.dart';
 import '../../features/files/services/transfer_manager.dart';
+import '../../features/community/services/user_profile_cache_service.dart';
 import 'dart:async';
 
 // ============================================================================
@@ -55,6 +56,9 @@ class AuthState {
   final AuthStatus status;
   final String? token;
   final String? username;
+  final String? nickname;
+  final String? avatarPath;
+  final String? intro;
   final String? error;
   final bool isInitialized;
   final TokenPayload? tokenPayload;
@@ -63,6 +67,9 @@ class AuthState {
     this.status = AuthStatus.initial,
     this.token,
     this.username,
+    this.nickname,
+    this.avatarPath,
+    this.intro,
     this.error,
     this.isInitialized = false,
     this.tokenPayload,
@@ -87,6 +94,9 @@ class AuthState {
     AuthStatus? status,
     String? token,
     String? username,
+    String? nickname,
+    String? avatarPath,
+    String? intro,
     String? error,
     bool? isInitialized,
     TokenPayload? tokenPayload,
@@ -95,6 +105,9 @@ class AuthState {
       status: status ?? this.status,
       token: token ?? this.token,
       username: username ?? this.username,
+      nickname: nickname ?? this.nickname,
+      avatarPath: avatarPath ?? this.avatarPath,
+      intro: intro ?? this.intro,
       error: error ?? this.error,
       isInitialized: isInitialized ?? this.isInitialized,
       tokenPayload: tokenPayload ?? this.tokenPayload,
@@ -145,15 +158,24 @@ class AuthNotifier extends Notifier<AuthState> {
       // 刷新 TransferManager
       ref.read(transferManagerProvider.notifier).refreshStorage(username);
 
+      // 尝试从缓存恢复用户资料（头像、昵称、简介）
+      final cachedProfile = await UserProfileCacheService.get(username);
+
       state = state.copyWith(
         status: AuthStatus.authenticated,
         token: token,
         username: username,
+        nickname: cachedProfile?.nickname,
+        avatarPath: cachedProfile?.avatar,
+        intro: cachedProfile?.bio,
         isInitialized: true,
         tokenPayload: tokenPayload,
       );
 
-      debugPrint('[AuthProvider] 会话恢复成功，用户角色: ${tokenPayload?.role}');
+      debugPrint(
+        '[AuthProvider] 会话恢复成功，用户角色: ${tokenPayload?.role}, '
+        '缓存资料: ${cachedProfile != null ? "有" : "无"}',
+      );
 
       // 发布登录成功事件，通知 ConnectionProvider 触发连接
       debugPrint('[AuthProvider] 发布登录成功事件');
@@ -171,6 +193,33 @@ class AuthNotifier extends Notifier<AuthState> {
   void handleUnauthorized() {
     debugPrint('[AuthProvider] 收到 401 未授权事件，触发登出');
     logout();
+  }
+
+  /// 更新用户资料元数据（头像、昵称、简介）
+  ///
+  /// 同时更新内存状态和本地缓存
+  void updateUserProfileMeta({
+    String? nickname,
+    String? avatarPath,
+    String? intro,
+  }) {
+    state = state.copyWith(
+      nickname: nickname,
+      avatarPath: avatarPath,
+      intro: intro,
+    );
+
+    // 同步更新缓存
+    final username = state.username;
+    if (username != null) {
+      UserProfileCacheService.save(
+        username: username,
+        nickname: nickname,
+        avatar: avatarPath,
+        bio: intro,
+        peerId: state.userPeerId,
+      );
+    }
   }
 
   Future<void> loginSuccess(String token, String username) async {
@@ -209,7 +258,10 @@ class AuthNotifier extends Notifier<AuthState> {
     await DioFactory.clearToken();
     await _storage.delete(key: 'auth_username');
 
-    // 3. 更新状态（清除 tokenPayload）
+    // 3. 清除用户资料缓存
+    await UserProfileCacheService.clearAll();
+
+    // 4. 更新状态（清除 tokenPayload）
     state = AuthState(status: AuthStatus.unauthenticated, isInitialized: true);
 
     debugPrint('[AuthProvider] 登出完成');

@@ -5,6 +5,8 @@ import '../common/sort_selector.dart';
 class FileControlBar extends StatelessWidget {
   final bool isGridMode;
   final ValueChanged<bool> onModeChange;
+  final bool isSelectionMode;
+  final bool canSelect;
   final VoidCallback onSelectTap;
   final SortConfig? sortConfig;
   final ValueChanged<SortConfig>? onSortChanged;
@@ -13,6 +15,8 @@ class FileControlBar extends StatelessWidget {
     super.key,
     required this.isGridMode,
     required this.onModeChange,
+    required this.isSelectionMode,
+    required this.canSelect,
     required this.onSelectTap,
     this.sortConfig,
     this.onSortChanged,
@@ -31,6 +35,8 @@ class FileControlBar extends StatelessWidget {
         FileToolbar(
           isGridMode: isGridMode,
           onModeChange: onModeChange,
+          isSelectionMode: isSelectionMode,
+          canSelect: canSelect,
           onSelectTap: onSelectTap,
         ),
       ],

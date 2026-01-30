@@ -173,6 +173,8 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage>
           SizedBox(
             width: 80.w,
             child: IconButton(
+              padding: EdgeInsets.zero,
+              iconSize: 46.r,
               onPressed: () {
                 if (state.isAtRoot) {
                   context.pop();
@@ -180,7 +182,11 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage>
                   notifier.goBack();
                 }
               },
-              icon: Icon(Icons.arrow_back_ios, size: 40.r, color: textColor),
+              icon: Icon(
+                Icons.arrow_back_ios_new,
+                size: 46.r,
+                color: textColor,
+              ),
             ),
           ),
           // 标题
@@ -292,7 +298,7 @@ class _LocalFilePickerPageState extends ConsumerState<LocalFilePickerPage>
     BuildContext context,
     LocalFilePickerState state,
   ) async {
-    final selectedFiles = state.selectedFiles;
+    final selectedFiles = state.selectedFilesList;
     if (selectedFiles.isEmpty) return;
 
     debugPrint(

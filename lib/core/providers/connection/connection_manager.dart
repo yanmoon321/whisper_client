@@ -26,6 +26,8 @@ class ConnectionManagerResult {
   final ConnectionManagerStatus status;
   final String? baseUrl;
   final String? hostHeader;
+  final String? primaryPath;
+  final int availablePathMask;
 
   /// 失败原因（失败时必填）
   final ConnectionFailureReason? failureReason;
@@ -39,6 +41,8 @@ class ConnectionManagerResult {
     required this.status,
     this.baseUrl,
     this.hostHeader,
+    this.primaryPath,
+    this.availablePathMask = 0,
     this.failureReason,
     this.failureDetail,
   });
@@ -47,12 +51,16 @@ class ConnectionManagerResult {
     ConnectionManagerStatus status, {
     String? baseUrl,
     String? hostHeader,
+    String? primaryPath,
+    int availablePathMask = 0,
   }) {
     return ConnectionManagerResult(
       success: true,
       status: status,
       baseUrl: baseUrl,
       hostHeader: hostHeader,
+      primaryPath: primaryPath,
+      availablePathMask: availablePathMask,
     );
   }
 
@@ -74,6 +82,9 @@ class ConnectionManagerResult {
 /// 连接管理器
 /// 协调多个连接策略，按优先级尝试连接
 class ConnectionManager {
+  static const int _pathDirectLan = 1;
+  static const int _pathRelay = 4;
+
   final LanStrategy lanStrategy;
   final RelayStrategy relayStrategy;
 
@@ -88,6 +99,9 @@ class ConnectionManager {
 
   /// 当前 Host Header
   String? _currentHostHeader;
+
+  String? _primaryPath;
+  int _availablePathMask = 0;
 
   ConnectionManager({LanStrategy? lanStrategy, RelayStrategy? relayStrategy})
     : lanStrategy = lanStrategy ?? LanStrategy(),
@@ -127,6 +141,10 @@ class ConnectionManager {
   /// 当前使用的策略名称
   String? get currentStrategyName => _currentStrategy?.name;
 
+  String? get primaryPath => _primaryPath;
+
+  int get availablePathMask => _availablePathMask;
+
   /// 尝试连接（按优先级尝试各策略）
   Future<ConnectionManagerResult> connect({
     required NetworkContext context,
@@ -148,7 +166,21 @@ class ConnectionManager {
 
     // 如果已连接且不强制重连，验证当前连接
     if (!forceReconnect && _currentStrategy != null) {
-      if (_currentStrategy!.canUse(context)) {
+      // 关键策略修正：
+      // 如果当前是 Relay 策略（即使是打洞直连），但网络环境变成了支持 LAN（WiFi），
+      // 我们不能直接通过 verify() 复用旧连接，而应该强制进入下方的策略循环，
+      // 从而让 LanStrategy 有机会优先执行。
+      // 这样能保证用户回家后，一定会从 Libp2p 切换到纯 TCP LAN。
+      bool shouldSkipVerifyAndForceSwitch = false;
+      if (_currentStrategy is RelayStrategy && context.isWifi) {
+        debugPrint(
+          '[ConnectionManager] 当前是 Relay/打洞连接，但检测到 WiFi，跳过复用，强制尝试 LAN',
+        );
+        shouldSkipVerifyAndForceSwitch = true;
+      }
+
+      if (!shouldSkipVerifyAndForceSwitch &&
+          _currentStrategy!.canUse(context)) {
         final swVerify = Stopwatch()..start();
         final stillValid = await _currentStrategy!.verify();
         swVerify.stop();
@@ -157,26 +189,196 @@ class ConnectionManager {
           debugPrint(
             '[ConnectionManager] connect 完成（复用连接）: ${swTotal.elapsedMilliseconds}ms, verify=${swVerify.elapsedMilliseconds}ms',
           );
-          return ConnectionManagerResult.success(_status);
+
+          await _printConnectionReport(_currentStrategy!); // 打印报告
+
+          return ConnectionManagerResult.success(
+            _status,
+            baseUrl: _currentBaseUrl,
+            hostHeader: _currentHostHeader,
+            primaryPath: _primaryPath,
+            availablePathMask: _availablePathMask,
+          );
         }
         debugPrint('[ConnectionManager] 当前连接已失效，重新连接');
       } else {
         debugPrint('[ConnectionManager] 当前策略不适用当前网络，需要切换');
+        // 当前策略不适用当前网络（如 WiFi→移动，LAN 不可用）
+        // 但不要立即断开，先尝试建立新连接（make-before-break）
       }
     }
 
-    // 判断是否需要停止 Proxy
-    // 只有从 Relay 切换到 LAN 时才需要停止 Proxy
-    // 从 LAN 切换到 Relay 时不需要停止（Proxy 本来就没运行或需要启动）
-    final wasRelay = _currentStrategy is RelayStrategy;
-    final willTryLan = context.isWifi; // WiFi 环境下会先尝试 LAN
+    // 处理网络类型切换场景（WiFi ↔ 移动网络）
+    // 关键：先建立新连接，再断开旧连接（make-before-break）
+    final wasLanPrimary =
+        _currentStrategy is LanStrategy &&
+        _status == ConnectionManagerStatus.connectedLan;
 
-    if (wasRelay && willTryLan) {
-      await _stopProxySafe();
+    final wasRelayPrimary =
+        _currentStrategy is RelayStrategy &&
+        _status == ConnectionManagerStatus.connectedRelay &&
+        relayStrategy.isConnected;
+
+    // 场景 1: WiFi → 移动网络（LAN → Relay 切换主路径）
+    // 关键：Relay 是常驻的备用路径，只需要切换主路径，不需要重新连接
+    if (context.isMobile && wasLanPrimary) {
+      debugPrint('[ConnectionManager] 移动网络环境，从 LAN 切换到 Relay（主路径）');
+
+      // 检查 Relay 是否已连接（应该是常驻的备用路径）
+      // 修复：如果强制重连（网络变化），不能复用旧连接
+      if (relayStrategy.isConnected && !forceReconnect) {
+        // Relay 已连接，直接切换主路径
+        await lanStrategy.disconnect();
+        _currentStrategy = relayStrategy;
+        // Relay 使用本地代理，BaseUrl 固定
+        _currentBaseUrl = 'http://127.0.0.1:12231/';
+        _currentHostHeader = null; // Relay 模式下 Host Header 由 Go 层管理
+        _status = ConnectionManagerStatus.connectedRelay;
+        _primaryPath = 'relay';
+        _availablePathMask = _pathRelay;
+        debugPrint(
+          '[ConnectionManager] 切换到 Relay 主路径成功（复用常驻连接）, total=${swTotal.elapsedMilliseconds}ms',
+        );
+
+        await _printConnectionReport(relayStrategy); // 打印报告
+
+        return ConnectionManagerResult.success(
+          _status,
+          baseUrl: _currentBaseUrl,
+          hostHeader: _currentHostHeader,
+          primaryPath: _primaryPath,
+          availablePathMask: _availablePathMask,
+        );
+      } else {
+        // Relay 未连接（异常情况），尝试建立连接
+        debugPrint('[ConnectionManager] Relay 未连接（异常），尝试建立连接');
+        final swSwitch = Stopwatch()..start();
+        final relayResult = await relayStrategy.tryConnect(
+          forceReconnect: forceReconnect,
+        );
+        swSwitch.stop();
+
+        if (relayResult.success) {
+          await lanStrategy.disconnect();
+          _currentStrategy = relayStrategy;
+          _currentBaseUrl = relayResult.baseUrl;
+          _currentHostHeader = relayResult.hostHeader;
+          _status = ConnectionManagerStatus.connectedRelay;
+          _primaryPath = 'relay';
+          _availablePathMask = _pathRelay;
+          debugPrint(
+            '[ConnectionManager] Relay 连接成功, cost=${swSwitch.elapsedMilliseconds}ms, total=${swTotal.elapsedMilliseconds}ms',
+          );
+
+          await _printConnectionReport(relayStrategy); // 打印报告
+
+          return ConnectionManagerResult.success(
+            _status,
+            baseUrl: relayResult.baseUrl,
+            hostHeader: relayResult.hostHeader,
+            primaryPath: _primaryPath,
+            availablePathMask: _availablePathMask,
+          );
+        } else {
+          // Relay 连接失败，返回失败
+          debugPrint(
+            '[ConnectionManager] Relay 连接失败, total=${swTotal.elapsedMilliseconds}ms',
+          );
+          return ConnectionManagerResult.failure(
+            error: 'Relay 连接失败',
+            reason:
+                relayResult.reason ??
+                ConnectionFailureReason.relayConnectFailed,
+            detail: relayResult.detail,
+          );
+        }
+      }
     }
 
-    // 断开旧连接（但不停止 Proxy，因为上面已经处理了）
-    await _disconnectCurrentWithoutProxy();
+    // 场景 2: 移动网络 → WiFi（Relay → LAN 升级）
+    if (context.isWifi && wasRelayPrimary) {
+      debugPrint('[ConnectionManager] WiFi 环境，尝试在不中断 Relay 的情况下升级到 LAN');
+      final swUpgrade = Stopwatch()..start();
+      final lanResult = await lanStrategy.tryConnect(
+        forceReconnect: forceReconnect,
+      );
+      swUpgrade.stop();
+      if (lanResult.success) {
+        _currentStrategy = lanStrategy;
+        _currentBaseUrl = lanResult.baseUrl;
+        _currentHostHeader = lanResult.hostHeader;
+        _status = ConnectionManagerStatus.connectedLan;
+        _primaryPath = 'direct_lan';
+        _availablePathMask = _pathDirectLan | _pathRelay;
+        debugPrint(
+          '[ConnectionManager] LAN 升级成功（保留 Relay 作为备用）, cost=${swUpgrade.elapsedMilliseconds}ms, total=${swTotal.elapsedMilliseconds}ms',
+        );
+
+        // 关键修复：LAN 升级成功后，必须在后台确保 Relay 连接作为备用
+        // 网络切换（Mobile -> WiFi）会导致原有的 Relay 连接断开
+        Future(() async {
+          final ok = await relayStrategy.ensureConnectedAsBackup(
+            forceReconnect: true,
+          );
+          if (ok) {
+            _availablePathMask = _pathDirectLan | _pathRelay;
+            debugPrint('[ConnectionManager] Relay 备用路径已就绪（升级场景）');
+          }
+        });
+
+        await _printConnectionReport(lanStrategy); // 打印报告
+
+        return ConnectionManagerResult.success(
+          _status,
+          baseUrl: lanResult.baseUrl,
+          hostHeader: lanResult.hostHeader,
+          primaryPath: _primaryPath,
+          availablePathMask: _availablePathMask,
+        );
+      }
+
+      // LAN 升级失败，验证 Relay 是否仍然有效
+      final relayStillValid = await relayStrategy.verify();
+      if (relayStillValid) {
+        _currentStrategy = relayStrategy;
+        _status = ConnectionManagerStatus.connectedRelay;
+        _primaryPath = 'relay';
+        _availablePathMask = _pathRelay;
+        debugPrint(
+          '[ConnectionManager] LAN 升级失败，继续保持 Relay, total=${swTotal.elapsedMilliseconds}ms',
+        );
+
+        await _printConnectionReport(relayStrategy); // 打印报告
+
+        return ConnectionManagerResult.success(
+          _status,
+          baseUrl: _currentBaseUrl,
+          hostHeader: _currentHostHeader,
+          primaryPath: _primaryPath,
+          availablePathMask: _availablePathMask,
+        );
+      }
+
+      // Relay 验证失败，但不要立即断开，保持连接并返回成功
+      // 让心跳检测或后续的连接检查来处理真正的断开
+      debugPrint(
+        '[ConnectionManager] LAN 升级失败且 Relay 验证失败，但保持 Relay 连接不中断, total=${swTotal.elapsedMilliseconds}ms',
+      );
+
+      await _printConnectionReport(_currentStrategy!); // 打印报告
+
+      return ConnectionManagerResult.success(
+        _status,
+        baseUrl: _currentBaseUrl,
+        hostHeader: _currentHostHeader,
+        primaryPath: _primaryPath,
+        availablePathMask: _availablePathMask,
+      );
+    }
+
+    if (_currentStrategy is LanStrategy) {
+      await lanStrategy.disconnect();
+    }
 
     _status = ConnectionManagerStatus.connecting;
 
@@ -203,14 +405,40 @@ class ConnectionManager {
         _currentBaseUrl = result.baseUrl;
         _currentHostHeader = result.hostHeader;
         _status = _getStatusForStrategy(strategy);
+        if (strategy is LanStrategy) {
+          _primaryPath = 'direct_lan';
+          _availablePathMask =
+              _pathDirectLan | (relayStrategy.isConnected ? _pathRelay : 0);
+          Future(() async {
+            final ok = await relayStrategy.ensureConnectedAsBackup(
+              forceReconnect: false,
+            );
+            if (ok) {
+              _availablePathMask = _pathDirectLan | _pathRelay;
+              debugPrint('[ConnectionManager] Relay 备用路径已就绪（自动连接场景）');
+            }
+          });
+        } else if (strategy is RelayStrategy) {
+          _primaryPath = 'relay';
+          _availablePathMask = _pathRelay;
+        } else {
+          _primaryPath = null;
+          _availablePathMask = 0;
+        }
 
         debugPrint(
           '[ConnectionManager] 连接成功: ${strategy.name}, cost=${swAttempt.elapsedMilliseconds}ms, total=${swTotal.elapsedMilliseconds}ms',
         );
+
+        // 打印全景连接报告
+        await _printConnectionReport(strategy);
+
         return ConnectionManagerResult.success(
           _status,
           baseUrl: result.baseUrl,
           hostHeader: result.hostHeader,
+          primaryPath: _primaryPath,
+          availablePathMask: _availablePathMask,
         );
       }
 
@@ -226,6 +454,11 @@ class ConnectionManager {
 
     // 所有策略都失败，返回最后一次失败的原因
     _status = ConnectionManagerStatus.disconnected;
+    _currentStrategy = null;
+    _currentBaseUrl = null;
+    _currentHostHeader = null;
+    _primaryPath = null;
+    _availablePathMask = 0;
     debugPrint(
       '[ConnectionManager] 所有策略都失败, lastReason=$lastFailureReason, total=${swTotal.elapsedMilliseconds}ms',
     );
@@ -234,6 +467,40 @@ class ConnectionManager {
       reason: lastFailureReason ?? ConnectionFailureReason.unknown,
       detail: lastFailureDetail,
     );
+  }
+
+  /// 打印全景连接状态报告
+  Future<void> _printConnectionReport(ConnectionStrategy strategy) async {
+    final usingLan = strategy is LanStrategy;
+
+    // 获取实时 Libp2p 信息
+    final p2pInfo = await NasBridge.getConnectionInfo();
+    final libp2pType = p2pInfo?.type ?? 'unknown';
+    final libp2pAddr = (p2pInfo?.remoteAddr ?? '').isEmpty
+        ? 'unknown'
+        : p2pInfo!.remoteAddr;
+    final mask = _availablePathMask; // from global field
+
+    final report = StringBuffer();
+    report.writeln('\n════════════════════ 连接状态报告 ════════════════════');
+    report.writeln('【应用层决策 (App Decision)】');
+    report.writeln(
+      '  • 当前策略: ${strategy.name} ${usingLan ? "(🚀 极速原生 LAN)" : "(🌐 Libp2p 代理)"}',
+    );
+    report.writeln('  • 实际请求地址: $_currentBaseUrl');
+
+    report.writeln('\n【Libp2p 底层状态 (Underlying P2P)】');
+    report.writeln('  • 主连接类型: $libp2pType');
+    report.writeln('  • 远端地址: $libp2pAddr');
+    report.writeln(
+      '  • 可用路径掩码: $mask (LAN=${mask & 1 != 0}, Holepunch=${mask & 2 != 0}, Relay=${mask & 4 != 0})',
+    );
+
+    if (usingLan && libp2pType == 'direct_holepunch') {
+      report.writeln('\n📢 [提示] 虽然 Libp2p 正在使用打洞连接，但 App 只有效利用了更快的原生 LAN 通道。');
+    }
+    report.writeln('══════════════════════════════════════════════════════');
+    debugPrint(report.toString());
   }
 
   /// 尝试显式连接到指定地址（用于登录/注册）
@@ -252,12 +519,29 @@ class ConnectionManager {
       _currentBaseUrl = result.baseUrl;
       _currentHostHeader = result.hostHeader;
       _status = ConnectionManagerStatus.connectedLan;
+      _primaryPath = 'direct_lan';
+      _availablePathMask =
+          _pathDirectLan | (relayStrategy.isConnected ? _pathRelay : 0);
 
       debugPrint('[ConnectionManager] 显式连接成功');
+      // 在 LAN 为主的同时，后台确保 Relay 作为备用已连接（不中断主路径）
+      // 不切换 BaseUrl，仅保持中继热备以便快速故障切换
+      Future(() async {
+        final ok = await relayStrategy.ensureConnectedAsBackup();
+        if (ok) {
+          _availablePathMask = _pathDirectLan | _pathRelay;
+          debugPrint('[ConnectionManager] Relay 备用路径已就绪（显式连接场景）');
+        } else {
+          debugPrint('[ConnectionManager] Relay 备用路径就绪失败（显式连接场景）');
+        }
+      });
+
       return ConnectionManagerResult.success(
         _status,
         baseUrl: result.baseUrl,
         hostHeader: result.hostHeader,
+        primaryPath: _primaryPath,
+        availablePathMask: _availablePathMask,
       );
     }
 
@@ -281,19 +565,21 @@ class ConnectionManager {
     // 尝试 LAN 连接
     final result = await lanStrategy.tryConnect();
     if (result.success) {
-      // 断开 Relay
-      await relayStrategy.disconnect();
-
       _currentStrategy = lanStrategy;
       _currentBaseUrl = result.baseUrl;
       _currentHostHeader = result.hostHeader;
       _status = ConnectionManagerStatus.connectedLan;
+      _primaryPath = 'direct_lan';
+      _availablePathMask =
+          _pathDirectLan | (relayStrategy.isConnected ? _pathRelay : 0);
 
       debugPrint('[ConnectionManager] 升级到 LAN 成功');
       return ConnectionManagerResult.success(
         _status,
         baseUrl: result.baseUrl,
         hostHeader: result.hostHeader,
+        primaryPath: _primaryPath,
+        availablePathMask: _availablePathMask,
       );
     }
 
@@ -303,7 +589,13 @@ class ConnectionManager {
 
   /// 断开当前连接
   Future<void> disconnect() async {
-    await _disconnectCurrent();
+    await lanStrategy.disconnect();
+    await relayStrategy.disconnect();
+    _currentStrategy = null;
+    _currentBaseUrl = null;
+    _currentHostHeader = null;
+    _primaryPath = null;
+    _availablePathMask = 0;
     _status = ConnectionManagerStatus.disconnected;
     debugPrint('[ConnectionManager] 已断开所有连接');
   }
@@ -325,6 +617,9 @@ class ConnectionManager {
     _currentHostHeader = hostHeader;
     _status = ConnectionManagerStatus.connectedLan;
     lanStrategy.currentBaseUrl = baseUrl;
+    _primaryPath = 'direct_lan';
+    _availablePathMask =
+        _pathDirectLan | (relayStrategy.isConnected ? _pathRelay : 0);
   }
 
   /// 断开当前策略
@@ -334,32 +629,9 @@ class ConnectionManager {
       _currentStrategy = null;
       _currentBaseUrl = null;
       _currentHostHeader = null;
+      _primaryPath = null;
+      _availablePathMask = 0;
     }
-  }
-
-  /// 断开当前策略（不停止 Proxy）
-  /// 用于从 LAN 切换到 Relay 时，避免不必要的 Proxy 停止/启动
-  Future<void> _disconnectCurrentWithoutProxy() async {
-    if (_currentStrategy != null) {
-      // 如果是 LAN 策略，直接清理状态（LAN 不使用 Proxy）
-      if (_currentStrategy is LanStrategy) {
-        (_currentStrategy as LanStrategy).currentBaseUrl = null;
-        debugPrint('[ConnectionManager] LAN 策略已清理');
-      }
-      // 如果是 Relay 策略，不调用 disconnect（避免停止 Proxy）
-      // Relay 的 disconnect 会停止 Proxy，但我们可能马上又要启动
-      _currentStrategy = null;
-      _currentBaseUrl = null;
-      _currentHostHeader = null;
-    }
-  }
-
-  /// 安全停止 Proxy（忽略异常）
-  Future<void> _stopProxySafe() async {
-    try {
-      await NasBridge.stopProxy();
-      debugPrint('[ConnectionManager] 已停止旧的 Proxy');
-    } catch (_) {}
   }
 
   /// 根据策略获取连接状态

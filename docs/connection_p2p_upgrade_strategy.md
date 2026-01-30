@@ -367,13 +367,21 @@ void _onConnectionStatusChanged(
 - 识别网络环境变化：
   - Flutter 侧基于 connectivity_plus 的网络类型/SSID/BSSID 变化事件
   - Go 层基于 RefreshListenAddrs、AutoNAT 结果和接口列表变化
-  - WiFi 切换场景：
+  
+- WiFi 切换场景：
   - WiFi A → WiFi B：
     - 视为新的 LAN 环境，缓存的 NAS IP 失效，重新触发 LAN 探测
     - 在新的 LAN 路径未验证前，保持 Relay 连接不中断，上传等长任务继续使用原有数据路径
   - WiFi → 移动网络：
     - LAN 路径视为不可用，路径评估偏向 Relay
     - 仍不立即关闭 Proxy，保证短时间内的重试和任务恢复
+  - **移动网络 → WiFi（关键优化）**：
+    - 立即调用 `RefreshListenAddrs()` 刷新监听地址，监听新的内网 IP
+    - 刷新后，libp2p 的 `identify` 协议会自动广播新地址给 NAS
+    - NAS 收到新地址后，DCUtR 会自动尝试打洞升级到直连
+    - 延迟 3 秒后尝试 LAN 探测，给 DCUtR 足够时间完成打洞
+    - 如果打洞成功，自动升级到 `direct_holepunch`；否则尝试 LAN 直连
+    
 - IP 变化对长任务的影响：
   - 若任务在 LAN 路径上启动，期间 WiFi IP 改变导致 LAN 不可达：
     - 任务分片上传遇到网络错误时，重试前由 ConnectionProvider 触发路径重评估，优先建立 Relay

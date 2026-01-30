@@ -118,12 +118,6 @@ class FileBrowserNotifier extends Notifier<FileBrowserState> {
       newSelectedIds.add(node.nodeid);
     }
 
-    // 如果没有选中任何节点，自动退出选择模式
-    if (newSelectedIds.isEmpty) {
-      exitSelectionMode();
-      return;
-    }
-
     state = state.copyWith(selectedIds: newSelectedIds);
     debugPrint(
       '[FileBrowserNotifier] toggleSelection: ${node.name}, selected=${newSelectedIds.length}',

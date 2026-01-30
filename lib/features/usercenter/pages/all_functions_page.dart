@@ -139,10 +139,12 @@ class _AllFunctionsPageState extends ConsumerState<AllFunctionsPage> {
       backgroundColor: appColors?.scaffoldBackground ?? Colors.white,
       elevation: 0,
       leading: IconButton(
+        padding: EdgeInsets.zero,
+        iconSize: 46.r,
         icon: Icon(
-          Icons.arrow_back_ios,
+          Icons.arrow_back_ios_new,
           color: appColors?.defaultTextColor ?? const Color(0xFF1F2329),
-          size: 40.w,
+          size: 46.r,
         ),
         onPressed: () async {
           final shouldPop = await _onWillPop();

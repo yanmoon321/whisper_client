@@ -61,7 +61,7 @@ class CommunityNotifier extends Notifier<CommunityState> {
     try {
       // 社区页面显示所有帖子（不传 postUsername）显示所有用户的帖子(当前nas里的所有用户)
       final response = await _repository.getPosts(count: _pageSize, from: 1);
-
+      debugPrint("getPosts  response: ${response.posts}");
       if (response.success) {
         state = state.copyWith(
           items: response.posts,
@@ -179,5 +179,26 @@ class CommunityNotifier extends Notifier<CommunityState> {
   /// 清除错误
   void clearError() {
     state = state.copyWith(error: null);
+  }
+
+  /// 从列表中移除帖子（删除成功后调用）
+  ///
+  /// [postId] 要移除的帖子 ID
+  void removePost(String postId) {
+    final newItems = state.items.where((item) {
+      if (item is Post) {
+        return item.id != postId;
+      }
+      return true;
+    }).toList();
+
+    state = state.copyWith(
+      items: newItems,
+      total: state.total > 0 ? state.total - 1 : 0,
+    );
+
+    debugPrint(
+      '[CommunityNotifier] removePost: $postId, 剩余 ${newItems.length} 条',
+    );
   }
 }

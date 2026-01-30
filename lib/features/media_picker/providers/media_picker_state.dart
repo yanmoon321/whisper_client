@@ -15,7 +15,7 @@ part 'media_picker_state.freezed.dart';
 /// - albums: 相册列表
 /// - currentAlbum: 当前选中的相册
 /// - dateGroups: 按日期分组的媒体资源
-/// - selectedIds: 已选中的资源 ID 集合
+/// - selectedAssets: 已选中的资源 Map（ID -> MediaAsset）
 /// - isLoading: 是否正在加载
 /// - error: 错误信息
 ///
@@ -32,8 +32,9 @@ abstract class MediaPickerState with _$MediaPickerState {
     /// 按日期分组的媒体资源
     @Default([]) List<DateGroup> dateGroups,
 
-    /// 已选中的资源 ID 集合
-    @Default({}) Set<String> selectedIds,
+    /// 已选中的资源 Map（ID -> MediaAsset）
+    /// 支持跨相册选择，切换相册时不会丢失已选中的资源
+    @Default({}) Map<String, MediaAsset> selectedAssets,
 
     /// 是否正在加载
     @Default(false) bool isLoading,
@@ -41,4 +42,32 @@ abstract class MediaPickerState with _$MediaPickerState {
     /// 错误信息
     String? error,
   }) = _MediaPickerState;
+
+  const MediaPickerState._();
+
+  /// 已选中的资源 ID 集合（兼容旧代码）
+  Set<String> get selectedIds => selectedAssets.keys.toSet();
+
+  /// 获取指定相册中已选中的资源数量
+  ///
+  /// [albumId] 相册 ID，null 表示 "全部" 相册
+  /// 注意："全部" 相册返回所有选中数量
+  /// 由于 photo_manager 的限制，这里使用相册 ID 路径匹配
+  int getSelectedCountInAlbum(String? albumId) {
+    if (albumId == null) {
+      // "全部" 相册返回所有选中数量
+      return selectedAssets.length;
+    }
+    // 统计属于该相册的选中资源数量
+    // albumId 通常是完整路径如 "/storage/emulated/0/DCIM/Camera"
+    // relativePath 是相对路径如 "DCIM/Camera"
+    // 我们检查 albumId 是否以 relativePath 结尾
+    return selectedAssets.values.where((asset) {
+      final relativePath = asset.entity.relativePath;
+      if (relativePath == null) return false;
+      // 检查 albumId 是否包含 relativePath 或 relativePath 是否包含 albumId 的最后部分
+      return albumId.contains(relativePath) ||
+          relativePath.contains(albumId.split('/').last);
+    }).length;
+  }
 }

@@ -14,6 +14,8 @@ class ProfileTabBar extends StatelessWidget {
   /// 标签页切换回调
   final ValueChanged<ProfileTab> onTabChanged;
 
+  final TabController? controller;
+
   /// 背景颜色（用于圆角后方的背景填充）
   final Color? backgroundColor;
 
@@ -27,6 +29,7 @@ class ProfileTabBar extends StatelessWidget {
     super.key,
     required this.currentTab,
     required this.onTabChanged,
+    this.controller,
     this.backgroundColor,
     this.cornerRadiusFactor = 1.0,
   });
@@ -48,77 +51,50 @@ class ProfileTabBar extends StatelessWidget {
               topLeft: Radius.circular(cornerRadius),
               topRight: Radius.circular(cornerRadius),
             ),
-            boxShadow: cornerRadiusFactor > 0
+            // 增强视觉：非吸顶状态下添加向上的微弱投影，使其看起来像覆盖在头部上方的卡片
+            boxShadow: cornerRadiusFactor > 0.1
                 ? [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 14,
-                      offset: const Offset(0, 6),
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 16,
+                      offset: const Offset(0, -4),
                     ),
                   ]
                 : null,
           ),
-          child: Row(
-            children: ProfileTab.values.map((tab) {
-              final isSelected = tab == currentTab;
-
-              return Expanded(
-                child: _buildTabItem(
-                  context,
-                  tab: tab,
-                  isSelected: isSelected,
-                  appColors: appColors,
-                ),
-              );
+          child: TabBar(
+            controller: controller,
+            indicator: const BoxDecoration(), // 不再绘制下划线等指示器
+            labelColor: appColors?.defaultTextColor ?? Colors.black,
+            unselectedLabelColor:
+                appColors?.explainTextColor ?? const Color(0xFF6C737E),
+            labelStyle: TextStyle(fontSize: 28.sp, fontWeight: FontWeight.w600),
+            unselectedLabelStyle: TextStyle(
+              fontSize: 28.sp,
+              fontWeight: FontWeight.normal,
+            ),
+            onTap: (index) {
+              onTabChanged(ProfileTab.values[index]);
+            },
+            tabs: ProfileTab.values.map((tab) {
+              if (tab == ProfileTab.published) {
+                return Tab(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Transform.rotate(
+                        angle: -0.8,
+                        child: Icon(Icons.send, size: 32.r),
+                      ),
+                      SizedBox(width: 10.w),
+                      Text(tab.displayName),
+                    ],
+                  ),
+                );
+              }
+              return Tab(text: tab.displayName);
             }).toList(),
           ),
-        ),
-      ),
-    );
-  }
-
-  /// 构建单个标签项
-  Widget _buildTabItem(
-    BuildContext context, {
-    required ProfileTab tab,
-    required bool isSelected,
-    AppColors? appColors,
-  }) {
-    final activeColor = appColors?.defaultTextColor ?? Colors.black;
-    final inactiveColor =
-        appColors?.explainTextColor ?? const Color(0xFF6C737E);
-
-    return InkWell(
-      onTap: () => onTabChanged(tab),
-      overlayColor: WidgetStateProperty.all(
-        (appColors?.primaryBlue ?? const Color(0xFF317EF9)).withValues(
-          alpha: 0.08,
-        ),
-      ),
-      child: Center(
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (tab == ProfileTab.published) ...[
-              Transform.rotate(
-                angle: -0.8,
-                child: Icon(
-                  Icons.send,
-                  size: 32.r,
-                  color: isSelected ? activeColor : inactiveColor,
-                ),
-              ),
-              SizedBox(width: 10.w),
-            ],
-            Text(
-              tab.displayName,
-              style: TextStyle(
-                fontSize: 28.sp,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                color: isSelected ? activeColor : inactiveColor,
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -134,6 +110,7 @@ class ProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
   final ProfileTab currentTab;
   final ValueChanged<ProfileTab> onTabChanged;
   final Color? backgroundColor;
+  final TabController? controller;
 
   /// 圆角因子监听器（0 = 无圆角，1 = 完整圆角）
   final ValueNotifier<double>? cornerRadiusNotifier;
@@ -143,6 +120,7 @@ class ProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
     required this.onTabChanged,
     this.backgroundColor,
     this.cornerRadiusNotifier,
+    this.controller,
   });
 
   @override
@@ -159,6 +137,7 @@ class ProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
           final cornerRadiusFactor = 1 - opacity;
           return RepaintBoundary(
             child: ProfileTabBar(
+              controller: controller,
               currentTab: currentTab,
               onTabChanged: onTabChanged,
               backgroundColor: backgroundColor,
@@ -172,6 +151,7 @@ class ProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
     // 无动态圆角时的静态版本
     return RepaintBoundary(
       child: ProfileTabBar(
+        controller: controller,
         currentTab: currentTab,
         onTabChanged: onTabChanged,
         backgroundColor: backgroundColor,

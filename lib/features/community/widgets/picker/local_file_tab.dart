@@ -201,7 +201,7 @@ class _LocalFileTabState extends ConsumerState<LocalFileTab>
   /// 获取选中的附件列表
   List<PostAttachment> _getSelectedAttachments() {
     final state = ref.read(localFilePickerProvider);
-    final selectedFiles = state.selectedFiles;
+    final selectedFiles = state.selectedFilesList;
 
     return selectedFiles.map((file) {
       // 使用 MimeUtils 获取 MIME 类型

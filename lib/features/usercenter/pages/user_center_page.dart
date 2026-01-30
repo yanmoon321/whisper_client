@@ -64,7 +64,7 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
               SizedBox(height: 20.h),
               // 顶部用户信息区域
               UserHeader(
-                avatarUrl: 'https://via.placeholder.com/88',
+                avatarUrl: null,
                 username: authState.username ?? '未登录',
                 onMenuTap: () => _showSettingsMenu(context),
               ),

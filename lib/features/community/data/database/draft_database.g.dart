@@ -846,6 +846,17 @@ class $DraftMediaTable extends DraftMedia
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _storageUuidMeta = const VerificationMeta(
+    'storageUuid',
+  );
+  @override
+  late final GeneratedColumn<String> storageUuid = GeneratedColumn<String>(
+    'storage_uuid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _fileNameMeta = const VerificationMeta(
     'fileName',
   );
@@ -963,12 +974,60 @@ class $DraftMediaTable extends DraftMedia
     requiredDuringInsert: false,
     defaultValue: const Constant('carousel'),
   );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('nas'),
+  );
+  static const VerificationMeta _fileUuidNameMeta = const VerificationMeta(
+    'fileUuidName',
+  );
+  @override
+  late final GeneratedColumn<String> fileUuidName = GeneratedColumn<String>(
+    'file_uuid_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _localFilePathMeta = const VerificationMeta(
+    'localFilePath',
+  );
+  @override
+  late final GeneratedColumn<String> localFilePath = GeneratedColumn<String>(
+    'local_file_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hasUploadErrorMeta = const VerificationMeta(
+    'hasUploadError',
+  );
+  @override
+  late final GeneratedColumn<bool> hasUploadError = GeneratedColumn<bool>(
+    'has_upload_error',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("has_upload_error" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
     draftId,
     mediaType,
     nasPath,
+    storageUuid,
     fileName,
     fileType,
     thumbnailPath,
@@ -980,6 +1039,10 @@ class $DraftMediaTable extends DraftMedia
     sortOrder,
     attachmentId,
     usage,
+    source,
+    fileUuidName,
+    localFilePath,
+    hasUploadError,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1019,6 +1082,15 @@ class $DraftMediaTable extends DraftMedia
       );
     } else if (isInserting) {
       context.missing(_nasPathMeta);
+    }
+    if (data.containsKey('storage_uuid')) {
+      context.handle(
+        _storageUuidMeta,
+        storageUuid.isAcceptableOrUnknown(
+          data['storage_uuid']!,
+          _storageUuidMeta,
+        ),
+      );
     }
     if (data.containsKey('file_name')) {
       context.handle(
@@ -1099,6 +1171,39 @@ class $DraftMediaTable extends DraftMedia
         usage.isAcceptableOrUnknown(data['usage']!, _usageMeta),
       );
     }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    }
+    if (data.containsKey('file_uuid_name')) {
+      context.handle(
+        _fileUuidNameMeta,
+        fileUuidName.isAcceptableOrUnknown(
+          data['file_uuid_name']!,
+          _fileUuidNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('local_file_path')) {
+      context.handle(
+        _localFilePathMeta,
+        localFilePath.isAcceptableOrUnknown(
+          data['local_file_path']!,
+          _localFilePathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('has_upload_error')) {
+      context.handle(
+        _hasUploadErrorMeta,
+        hasUploadError.isAcceptableOrUnknown(
+          data['has_upload_error']!,
+          _hasUploadErrorMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1124,6 +1229,10 @@ class $DraftMediaTable extends DraftMedia
         DriftSqlType.string,
         data['${effectivePrefix}nas_path'],
       )!,
+      storageUuid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}storage_uuid'],
+      ),
       fileName: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}file_name'],
@@ -1168,6 +1277,22 @@ class $DraftMediaTable extends DraftMedia
         DriftSqlType.string,
         data['${effectivePrefix}usage'],
       )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      fileUuidName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_uuid_name'],
+      ),
+      localFilePath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}local_file_path'],
+      ),
+      hasUploadError: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}has_upload_error'],
+      )!,
     );
   }
 
@@ -1189,6 +1314,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
 
   /// NAS 上的文件路径
   final String nasPath;
+  final String? storageUuid;
 
   /// 文件名
   final String fileName;
@@ -1222,11 +1348,16 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
 
   /// 用途类型（carousel=轮播图, attach=附件）
   final String usage;
+  final String source;
+  final String? fileUuidName;
+  final String? localFilePath;
+  final bool hasUploadError;
   const DraftMediaRow({
     required this.id,
     required this.draftId,
     required this.mediaType,
     required this.nasPath,
+    this.storageUuid,
     required this.fileName,
     required this.fileType,
     this.thumbnailPath,
@@ -1238,6 +1369,10 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     required this.sortOrder,
     this.attachmentId,
     required this.usage,
+    required this.source,
+    this.fileUuidName,
+    this.localFilePath,
+    required this.hasUploadError,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1246,6 +1381,9 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     map['draft_id'] = Variable<int>(draftId);
     map['media_type'] = Variable<String>(mediaType);
     map['nas_path'] = Variable<String>(nasPath);
+    if (!nullToAbsent || storageUuid != null) {
+      map['storage_uuid'] = Variable<String>(storageUuid);
+    }
     map['file_name'] = Variable<String>(fileName);
     map['file_type'] = Variable<String>(fileType);
     if (!nullToAbsent || thumbnailPath != null) {
@@ -1271,6 +1409,14 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       map['attachment_id'] = Variable<int>(attachmentId);
     }
     map['usage'] = Variable<String>(usage);
+    map['source'] = Variable<String>(source);
+    if (!nullToAbsent || fileUuidName != null) {
+      map['file_uuid_name'] = Variable<String>(fileUuidName);
+    }
+    if (!nullToAbsent || localFilePath != null) {
+      map['local_file_path'] = Variable<String>(localFilePath);
+    }
+    map['has_upload_error'] = Variable<bool>(hasUploadError);
     return map;
   }
 
@@ -1280,6 +1426,9 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       draftId: Value(draftId),
       mediaType: Value(mediaType),
       nasPath: Value(nasPath),
+      storageUuid: storageUuid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(storageUuid),
       fileName: Value(fileName),
       fileType: Value(fileType),
       thumbnailPath: thumbnailPath == null && nullToAbsent
@@ -1305,6 +1454,14 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           ? const Value.absent()
           : Value(attachmentId),
       usage: Value(usage),
+      source: Value(source),
+      fileUuidName: fileUuidName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fileUuidName),
+      localFilePath: localFilePath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(localFilePath),
+      hasUploadError: Value(hasUploadError),
     );
   }
 
@@ -1318,6 +1475,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       draftId: serializer.fromJson<int>(json['draftId']),
       mediaType: serializer.fromJson<String>(json['mediaType']),
       nasPath: serializer.fromJson<String>(json['nasPath']),
+      storageUuid: serializer.fromJson<String?>(json['storageUuid']),
       fileName: serializer.fromJson<String>(json['fileName']),
       fileType: serializer.fromJson<String>(json['fileType']),
       thumbnailPath: serializer.fromJson<String?>(json['thumbnailPath']),
@@ -1329,6 +1487,10 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       attachmentId: serializer.fromJson<int?>(json['attachmentId']),
       usage: serializer.fromJson<String>(json['usage']),
+      source: serializer.fromJson<String>(json['source']),
+      fileUuidName: serializer.fromJson<String?>(json['fileUuidName']),
+      localFilePath: serializer.fromJson<String?>(json['localFilePath']),
+      hasUploadError: serializer.fromJson<bool>(json['hasUploadError']),
     );
   }
   @override
@@ -1339,6 +1501,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       'draftId': serializer.toJson<int>(draftId),
       'mediaType': serializer.toJson<String>(mediaType),
       'nasPath': serializer.toJson<String>(nasPath),
+      'storageUuid': serializer.toJson<String?>(storageUuid),
       'fileName': serializer.toJson<String>(fileName),
       'fileType': serializer.toJson<String>(fileType),
       'thumbnailPath': serializer.toJson<String?>(thumbnailPath),
@@ -1350,6 +1513,10 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       'sortOrder': serializer.toJson<int>(sortOrder),
       'attachmentId': serializer.toJson<int?>(attachmentId),
       'usage': serializer.toJson<String>(usage),
+      'source': serializer.toJson<String>(source),
+      'fileUuidName': serializer.toJson<String?>(fileUuidName),
+      'localFilePath': serializer.toJson<String?>(localFilePath),
+      'hasUploadError': serializer.toJson<bool>(hasUploadError),
     };
   }
 
@@ -1358,6 +1525,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     int? draftId,
     String? mediaType,
     String? nasPath,
+    Value<String?> storageUuid = const Value.absent(),
     String? fileName,
     String? fileType,
     Value<String?> thumbnailPath = const Value.absent(),
@@ -1369,11 +1537,16 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     int? sortOrder,
     Value<int?> attachmentId = const Value.absent(),
     String? usage,
+    String? source,
+    Value<String?> fileUuidName = const Value.absent(),
+    Value<String?> localFilePath = const Value.absent(),
+    bool? hasUploadError,
   }) => DraftMediaRow(
     id: id ?? this.id,
     draftId: draftId ?? this.draftId,
     mediaType: mediaType ?? this.mediaType,
     nasPath: nasPath ?? this.nasPath,
+    storageUuid: storageUuid.present ? storageUuid.value : this.storageUuid,
     fileName: fileName ?? this.fileName,
     fileType: fileType ?? this.fileType,
     thumbnailPath: thumbnailPath.present
@@ -1387,6 +1560,12 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     sortOrder: sortOrder ?? this.sortOrder,
     attachmentId: attachmentId.present ? attachmentId.value : this.attachmentId,
     usage: usage ?? this.usage,
+    source: source ?? this.source,
+    fileUuidName: fileUuidName.present ? fileUuidName.value : this.fileUuidName,
+    localFilePath: localFilePath.present
+        ? localFilePath.value
+        : this.localFilePath,
+    hasUploadError: hasUploadError ?? this.hasUploadError,
   );
   DraftMediaRow copyWithCompanion(DraftMediaCompanion data) {
     return DraftMediaRow(
@@ -1394,6 +1573,9 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
       draftId: data.draftId.present ? data.draftId.value : this.draftId,
       mediaType: data.mediaType.present ? data.mediaType.value : this.mediaType,
       nasPath: data.nasPath.present ? data.nasPath.value : this.nasPath,
+      storageUuid: data.storageUuid.present
+          ? data.storageUuid.value
+          : this.storageUuid,
       fileName: data.fileName.present ? data.fileName.value : this.fileName,
       fileType: data.fileType.present ? data.fileType.value : this.fileType,
       thumbnailPath: data.thumbnailPath.present
@@ -1411,6 +1593,16 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           ? data.attachmentId.value
           : this.attachmentId,
       usage: data.usage.present ? data.usage.value : this.usage,
+      source: data.source.present ? data.source.value : this.source,
+      fileUuidName: data.fileUuidName.present
+          ? data.fileUuidName.value
+          : this.fileUuidName,
+      localFilePath: data.localFilePath.present
+          ? data.localFilePath.value
+          : this.localFilePath,
+      hasUploadError: data.hasUploadError.present
+          ? data.hasUploadError.value
+          : this.hasUploadError,
     );
   }
 
@@ -1421,6 +1613,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           ..write('draftId: $draftId, ')
           ..write('mediaType: $mediaType, ')
           ..write('nasPath: $nasPath, ')
+          ..write('storageUuid: $storageUuid, ')
           ..write('fileName: $fileName, ')
           ..write('fileType: $fileType, ')
           ..write('thumbnailPath: $thumbnailPath, ')
@@ -1431,7 +1624,11 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           ..write('fileSize: $fileSize, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('attachmentId: $attachmentId, ')
-          ..write('usage: $usage')
+          ..write('usage: $usage, ')
+          ..write('source: $source, ')
+          ..write('fileUuidName: $fileUuidName, ')
+          ..write('localFilePath: $localFilePath, ')
+          ..write('hasUploadError: $hasUploadError')
           ..write(')'))
         .toString();
   }
@@ -1442,6 +1639,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     draftId,
     mediaType,
     nasPath,
+    storageUuid,
     fileName,
     fileType,
     thumbnailPath,
@@ -1453,6 +1651,10 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
     sortOrder,
     attachmentId,
     usage,
+    source,
+    fileUuidName,
+    localFilePath,
+    hasUploadError,
   );
   @override
   bool operator ==(Object other) =>
@@ -1462,6 +1664,7 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           other.draftId == this.draftId &&
           other.mediaType == this.mediaType &&
           other.nasPath == this.nasPath &&
+          other.storageUuid == this.storageUuid &&
           other.fileName == this.fileName &&
           other.fileType == this.fileType &&
           other.thumbnailPath == this.thumbnailPath &&
@@ -1472,7 +1675,11 @@ class DraftMediaRow extends DataClass implements Insertable<DraftMediaRow> {
           other.fileSize == this.fileSize &&
           other.sortOrder == this.sortOrder &&
           other.attachmentId == this.attachmentId &&
-          other.usage == this.usage);
+          other.usage == this.usage &&
+          other.source == this.source &&
+          other.fileUuidName == this.fileUuidName &&
+          other.localFilePath == this.localFilePath &&
+          other.hasUploadError == this.hasUploadError);
 }
 
 class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
@@ -1480,6 +1687,7 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
   final Value<int> draftId;
   final Value<String> mediaType;
   final Value<String> nasPath;
+  final Value<String?> storageUuid;
   final Value<String> fileName;
   final Value<String> fileType;
   final Value<String?> thumbnailPath;
@@ -1491,11 +1699,16 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
   final Value<int> sortOrder;
   final Value<int?> attachmentId;
   final Value<String> usage;
+  final Value<String> source;
+  final Value<String?> fileUuidName;
+  final Value<String?> localFilePath;
+  final Value<bool> hasUploadError;
   const DraftMediaCompanion({
     this.id = const Value.absent(),
     this.draftId = const Value.absent(),
     this.mediaType = const Value.absent(),
     this.nasPath = const Value.absent(),
+    this.storageUuid = const Value.absent(),
     this.fileName = const Value.absent(),
     this.fileType = const Value.absent(),
     this.thumbnailPath = const Value.absent(),
@@ -1507,12 +1720,17 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     this.sortOrder = const Value.absent(),
     this.attachmentId = const Value.absent(),
     this.usage = const Value.absent(),
+    this.source = const Value.absent(),
+    this.fileUuidName = const Value.absent(),
+    this.localFilePath = const Value.absent(),
+    this.hasUploadError = const Value.absent(),
   });
   DraftMediaCompanion.insert({
     this.id = const Value.absent(),
     required int draftId,
     required String mediaType,
     required String nasPath,
+    this.storageUuid = const Value.absent(),
     required String fileName,
     required String fileType,
     this.thumbnailPath = const Value.absent(),
@@ -1524,6 +1742,10 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     this.sortOrder = const Value.absent(),
     this.attachmentId = const Value.absent(),
     this.usage = const Value.absent(),
+    this.source = const Value.absent(),
+    this.fileUuidName = const Value.absent(),
+    this.localFilePath = const Value.absent(),
+    this.hasUploadError = const Value.absent(),
   }) : draftId = Value(draftId),
        mediaType = Value(mediaType),
        nasPath = Value(nasPath),
@@ -1534,6 +1756,7 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     Expression<int>? draftId,
     Expression<String>? mediaType,
     Expression<String>? nasPath,
+    Expression<String>? storageUuid,
     Expression<String>? fileName,
     Expression<String>? fileType,
     Expression<String>? thumbnailPath,
@@ -1545,12 +1768,17 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     Expression<int>? sortOrder,
     Expression<int>? attachmentId,
     Expression<String>? usage,
+    Expression<String>? source,
+    Expression<String>? fileUuidName,
+    Expression<String>? localFilePath,
+    Expression<bool>? hasUploadError,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (draftId != null) 'draft_id': draftId,
       if (mediaType != null) 'media_type': mediaType,
       if (nasPath != null) 'nas_path': nasPath,
+      if (storageUuid != null) 'storage_uuid': storageUuid,
       if (fileName != null) 'file_name': fileName,
       if (fileType != null) 'file_type': fileType,
       if (thumbnailPath != null) 'thumbnail_path': thumbnailPath,
@@ -1562,6 +1790,10 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
       if (sortOrder != null) 'sort_order': sortOrder,
       if (attachmentId != null) 'attachment_id': attachmentId,
       if (usage != null) 'usage': usage,
+      if (source != null) 'source': source,
+      if (fileUuidName != null) 'file_uuid_name': fileUuidName,
+      if (localFilePath != null) 'local_file_path': localFilePath,
+      if (hasUploadError != null) 'has_upload_error': hasUploadError,
     });
   }
 
@@ -1570,6 +1802,7 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     Value<int>? draftId,
     Value<String>? mediaType,
     Value<String>? nasPath,
+    Value<String?>? storageUuid,
     Value<String>? fileName,
     Value<String>? fileType,
     Value<String?>? thumbnailPath,
@@ -1581,12 +1814,17 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     Value<int>? sortOrder,
     Value<int?>? attachmentId,
     Value<String>? usage,
+    Value<String>? source,
+    Value<String?>? fileUuidName,
+    Value<String?>? localFilePath,
+    Value<bool>? hasUploadError,
   }) {
     return DraftMediaCompanion(
       id: id ?? this.id,
       draftId: draftId ?? this.draftId,
       mediaType: mediaType ?? this.mediaType,
       nasPath: nasPath ?? this.nasPath,
+      storageUuid: storageUuid ?? this.storageUuid,
       fileName: fileName ?? this.fileName,
       fileType: fileType ?? this.fileType,
       thumbnailPath: thumbnailPath ?? this.thumbnailPath,
@@ -1598,6 +1836,10 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
       sortOrder: sortOrder ?? this.sortOrder,
       attachmentId: attachmentId ?? this.attachmentId,
       usage: usage ?? this.usage,
+      source: source ?? this.source,
+      fileUuidName: fileUuidName ?? this.fileUuidName,
+      localFilePath: localFilePath ?? this.localFilePath,
+      hasUploadError: hasUploadError ?? this.hasUploadError,
     );
   }
 
@@ -1615,6 +1857,9 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     }
     if (nasPath.present) {
       map['nas_path'] = Variable<String>(nasPath.value);
+    }
+    if (storageUuid.present) {
+      map['storage_uuid'] = Variable<String>(storageUuid.value);
     }
     if (fileName.present) {
       map['file_name'] = Variable<String>(fileName.value);
@@ -1649,6 +1894,18 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
     if (usage.present) {
       map['usage'] = Variable<String>(usage.value);
     }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (fileUuidName.present) {
+      map['file_uuid_name'] = Variable<String>(fileUuidName.value);
+    }
+    if (localFilePath.present) {
+      map['local_file_path'] = Variable<String>(localFilePath.value);
+    }
+    if (hasUploadError.present) {
+      map['has_upload_error'] = Variable<bool>(hasUploadError.value);
+    }
     return map;
   }
 
@@ -1659,6 +1916,7 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
           ..write('draftId: $draftId, ')
           ..write('mediaType: $mediaType, ')
           ..write('nasPath: $nasPath, ')
+          ..write('storageUuid: $storageUuid, ')
           ..write('fileName: $fileName, ')
           ..write('fileType: $fileType, ')
           ..write('thumbnailPath: $thumbnailPath, ')
@@ -1669,7 +1927,11 @@ class DraftMediaCompanion extends UpdateCompanion<DraftMediaRow> {
           ..write('fileSize: $fileSize, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('attachmentId: $attachmentId, ')
-          ..write('usage: $usage')
+          ..write('usage: $usage, ')
+          ..write('source: $source, ')
+          ..write('fileUuidName: $fileUuidName, ')
+          ..write('localFilePath: $localFilePath, ')
+          ..write('hasUploadError: $hasUploadError')
           ..write(')'))
         .toString();
   }
@@ -2150,6 +2412,7 @@ typedef $$DraftMediaTableCreateCompanionBuilder =
       required int draftId,
       required String mediaType,
       required String nasPath,
+      Value<String?> storageUuid,
       required String fileName,
       required String fileType,
       Value<String?> thumbnailPath,
@@ -2161,6 +2424,10 @@ typedef $$DraftMediaTableCreateCompanionBuilder =
       Value<int> sortOrder,
       Value<int?> attachmentId,
       Value<String> usage,
+      Value<String> source,
+      Value<String?> fileUuidName,
+      Value<String?> localFilePath,
+      Value<bool> hasUploadError,
     });
 typedef $$DraftMediaTableUpdateCompanionBuilder =
     DraftMediaCompanion Function({
@@ -2168,6 +2435,7 @@ typedef $$DraftMediaTableUpdateCompanionBuilder =
       Value<int> draftId,
       Value<String> mediaType,
       Value<String> nasPath,
+      Value<String?> storageUuid,
       Value<String> fileName,
       Value<String> fileType,
       Value<String?> thumbnailPath,
@@ -2179,6 +2447,10 @@ typedef $$DraftMediaTableUpdateCompanionBuilder =
       Value<int> sortOrder,
       Value<int?> attachmentId,
       Value<String> usage,
+      Value<String> source,
+      Value<String?> fileUuidName,
+      Value<String?> localFilePath,
+      Value<bool> hasUploadError,
     });
 
 final class $$DraftMediaTableReferences
@@ -2224,6 +2496,11 @@ class $$DraftMediaTableFilterComposer
 
   ColumnFilters<String> get nasPath => $composableBuilder(
     column: $table.nasPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get storageUuid => $composableBuilder(
+    column: $table.storageUuid,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2282,6 +2559,26 @@ class $$DraftMediaTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fileUuidName => $composableBuilder(
+    column: $table.fileUuidName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get localFilePath => $composableBuilder(
+    column: $table.localFilePath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hasUploadError => $composableBuilder(
+    column: $table.hasUploadError,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$DraftsTableFilterComposer get draftId {
     final $$DraftsTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -2327,6 +2624,11 @@ class $$DraftMediaTableOrderingComposer
 
   ColumnOrderings<String> get nasPath => $composableBuilder(
     column: $table.nasPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get storageUuid => $composableBuilder(
+    column: $table.storageUuid,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -2385,6 +2687,26 @@ class $$DraftMediaTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fileUuidName => $composableBuilder(
+    column: $table.fileUuidName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get localFilePath => $composableBuilder(
+    column: $table.localFilePath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hasUploadError => $composableBuilder(
+    column: $table.hasUploadError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$DraftsTableOrderingComposer get draftId {
     final $$DraftsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2427,6 +2749,11 @@ class $$DraftMediaTableAnnotationComposer
   GeneratedColumn<String> get nasPath =>
       $composableBuilder(column: $table.nasPath, builder: (column) => column);
 
+  GeneratedColumn<String> get storageUuid => $composableBuilder(
+    column: $table.storageUuid,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get fileName =>
       $composableBuilder(column: $table.fileName, builder: (column) => column);
 
@@ -2465,6 +2792,24 @@ class $$DraftMediaTableAnnotationComposer
 
   GeneratedColumn<String> get usage =>
       $composableBuilder(column: $table.usage, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get fileUuidName => $composableBuilder(
+    column: $table.fileUuidName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get localFilePath => $composableBuilder(
+    column: $table.localFilePath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get hasUploadError => $composableBuilder(
+    column: $table.hasUploadError,
+    builder: (column) => column,
+  );
 
   $$DraftsTableAnnotationComposer get draftId {
     final $$DraftsTableAnnotationComposer composer = $composerBuilder(
@@ -2522,6 +2867,7 @@ class $$DraftMediaTableTableManager
                 Value<int> draftId = const Value.absent(),
                 Value<String> mediaType = const Value.absent(),
                 Value<String> nasPath = const Value.absent(),
+                Value<String?> storageUuid = const Value.absent(),
                 Value<String> fileName = const Value.absent(),
                 Value<String> fileType = const Value.absent(),
                 Value<String?> thumbnailPath = const Value.absent(),
@@ -2533,11 +2879,16 @@ class $$DraftMediaTableTableManager
                 Value<int> sortOrder = const Value.absent(),
                 Value<int?> attachmentId = const Value.absent(),
                 Value<String> usage = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String?> fileUuidName = const Value.absent(),
+                Value<String?> localFilePath = const Value.absent(),
+                Value<bool> hasUploadError = const Value.absent(),
               }) => DraftMediaCompanion(
                 id: id,
                 draftId: draftId,
                 mediaType: mediaType,
                 nasPath: nasPath,
+                storageUuid: storageUuid,
                 fileName: fileName,
                 fileType: fileType,
                 thumbnailPath: thumbnailPath,
@@ -2549,6 +2900,10 @@ class $$DraftMediaTableTableManager
                 sortOrder: sortOrder,
                 attachmentId: attachmentId,
                 usage: usage,
+                source: source,
+                fileUuidName: fileUuidName,
+                localFilePath: localFilePath,
+                hasUploadError: hasUploadError,
               ),
           createCompanionCallback:
               ({
@@ -2556,6 +2911,7 @@ class $$DraftMediaTableTableManager
                 required int draftId,
                 required String mediaType,
                 required String nasPath,
+                Value<String?> storageUuid = const Value.absent(),
                 required String fileName,
                 required String fileType,
                 Value<String?> thumbnailPath = const Value.absent(),
@@ -2567,11 +2923,16 @@ class $$DraftMediaTableTableManager
                 Value<int> sortOrder = const Value.absent(),
                 Value<int?> attachmentId = const Value.absent(),
                 Value<String> usage = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String?> fileUuidName = const Value.absent(),
+                Value<String?> localFilePath = const Value.absent(),
+                Value<bool> hasUploadError = const Value.absent(),
               }) => DraftMediaCompanion.insert(
                 id: id,
                 draftId: draftId,
                 mediaType: mediaType,
                 nasPath: nasPath,
+                storageUuid: storageUuid,
                 fileName: fileName,
                 fileType: fileType,
                 thumbnailPath: thumbnailPath,
@@ -2583,6 +2944,10 @@ class $$DraftMediaTableTableManager
                 sortOrder: sortOrder,
                 attachmentId: attachmentId,
                 usage: usage,
+                source: source,
+                fileUuidName: fileUuidName,
+                localFilePath: localFilePath,
+                hasUploadError: hasUploadError,
               ),
           withReferenceMapper: (p0) => p0
               .map(

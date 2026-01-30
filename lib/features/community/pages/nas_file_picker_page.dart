@@ -339,7 +339,13 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
       backgroundColor: appColors?.scaffoldBackground,
       elevation: 0,
       leading: IconButton(
-        icon: Icon(Icons.arrow_back, color: appColors?.iconColor),
+        padding: EdgeInsets.zero,
+        iconSize: 46.r,
+        icon: Icon(
+          Icons.arrow_back_ios_new,
+          size: 46.r,
+          color: appColors?.iconColor,
+        ),
         onPressed: _goBack,
       ),
       title: Text(

@@ -3,12 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../files/data/repositories/file_repository.dart';
+import '../models/post.dart' show PostVisibility;
 import '../models/post_attachment.dart';
 import '../providers/post_editor_provider.dart';
 import '../widgets/editor/editor_media_list.dart';
 import '../widgets/editor/editor_media_viewer.dart';
 import '../widgets/editor/topic_tag_bar.dart';
 import '../widgets/editor/topic_text_field.dart';
+// 位置功能暂时禁用
+// import '../widgets/dialogs/location_picker_sheet.dart';
 import '../widgets/dialogs/visibility_dialog.dart';
 import '../widgets/picker/picker_config.dart';
 import '../widgets/picker/universal_picker_page.dart';
@@ -190,7 +193,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
             child: _buildContentInput(appColors),
           ),
           SizedBox(height: 32.h),
-          // 话题标签栏（从后端获取推荐话题）
+          // 话题标签栏（支持选择推荐标签和新建自定义标签）
           Padding(
             padding: EdgeInsets.symmetric(horizontal: 32.w),
             child: Consumer(
@@ -201,13 +204,34 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
                 final isLoadingTags = ref.watch(
                   postEditorProvider.select((s) => s.isLoadingTags),
                 );
+                final contentTags = ref.watch(
+                  postEditorProvider.select((s) => s.contentTags),
+                );
 
                 // 从后端获取的话题列表
                 final topics = suggestedTags.map((t) => t.tagName).toList();
 
                 return TopicTagBar(
                   suggestedTopics: topics,
-                  onTopicTap: (topic) => _insertTopicTag(topic),
+                  contentTags: contentTags,
+                  onTagSelected: (tag) {
+                    // 点击推荐标签，插入到正文末尾
+                    ref
+                        .read(postEditorProvider.notifier)
+                        .insertTagToContent(tag);
+                  },
+                  onTagRemoved: (tag) {
+                    // 点击删除按钮，从正文移除标签
+                    ref
+                        .read(postEditorProvider.notifier)
+                        .removeTagFromContent(tag);
+                  },
+                  onNewTagTap: () {
+                    // 点击新建按钮，在正文末尾插入 # 并聚焦
+                    ref.read(postEditorProvider.notifier).startNewTag();
+                    // 聚焦到正文输入框
+                    _contentFocusNode.requestFocus();
+                  },
                   isLoading: isLoadingTags,
                 );
               },
@@ -251,19 +275,26 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
               : 0,
           onItemTap: (index) => _openMediaViewer(index, carouselItems),
           onDeleteTap: (index) {
+            final state = ref.read(postEditorProvider);
+            if (state.isUploadingCarousel) {
+              AppToast.warning('图片处理中，暂无法删除');
+              return;
+            }
             ref.read(postEditorProvider.notifier).removeCarousel(index);
           },
           onRetryTap: (index) {
-            // 根据不同情况调用不同的重试方法
             final item = carouselItems[index];
-            if (item.hasUploadError &&
-                item.source == AttachmentSourceType.local) {
-              // 本地文件上传失败，重试上传
-              ref.read(postEditorProvider.notifier).retryCarouselUpload(index);
-            } else {
-              // NAS 图片预览下载失败，重试下载预览
-              ref.read(postEditorProvider.notifier).retryCarouselPreview(index);
+            if (item.hasUploadError) {
+              // 统一行为：点击任意重试按钮，一起处理所有失败的项目
+              // retryCarouselCreateAttachment 会先上传缺少 UUID 的本地文件，
+              // 然后调用 createAttachment
+              ref
+                  .read(postEditorProvider.notifier)
+                  .retryCarouselCreateAttachment();
+              return;
             }
+            // 非上传错误（预览失败等）
+            ref.read(postEditorProvider.notifier).retryCarouselPreview(index);
           },
           onAddTap: _showMediaPicker,
         );
@@ -283,6 +314,11 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
       postUsername: '', // TODO: 从状态获取
       storageUuid: null,
       onSetCover: (viewerIndex) {
+        final state = ref.read(postEditorProvider);
+        if (state.isUploadingCarousel) {
+          AppToast.warning('图片处理中，暂无法设置封面');
+          return;
+        }
         ref
             .read(postEditorProvider.notifier)
             .setCoverAndMoveToFirst(viewerIndex);
@@ -527,12 +563,27 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
     return Consumer(
       builder: (context, ref, child) {
         final points = ref.watch(postEditorProvider.select((s) => s.points));
-        final location = ref.watch(
-          postEditorProvider.select((s) => s.location),
+        // 位置功能暂时禁用
+        // final locationJson = ref.watch(
+        //   postEditorProvider.select((s) => s.location),
+        // );
+        // // 解析位置 JSON 获取显示名称
+        // final locationInfo = LocationInfo.fromJsonString(locationJson);
+        // final locationName = locationInfo?.name;
+
+        final visibility = ref.watch(
+          postEditorProvider.select((s) => s.visibility),
         );
         final visibilityText = ref.watch(
           postEditorProvider.select((s) => s.visibilityText),
         );
+
+        // 根据可见性状态选择图标
+        final visibilityIcon = switch (visibility) {
+          PostVisibility.public => Icons.visibility_outlined,
+          PostVisibility.private => Icons.lock_outline,
+          PostVisibility.friends => Icons.group_outlined,
+        };
 
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: 32.w),
@@ -551,20 +602,20 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
                 onTap: () => _showPointsDialog(context),
               ),
               Divider(height: 1, color: appColors?.dividerColor),
-              // 你在哪儿？
+              // 你在哪儿？（暂时禁用）
+              // _buildSettingItem(
+              //   context,
+              //   appColors: appColors,
+              //   icon: Icons.location_on_outlined,
+              //   label: locationName ?? '你在哪儿？',
+              //   onTap: () => _showLocationPicker(context),
+              // ),
+              // Divider(height: 1, color: appColors?.dividerColor),
+              // 可见性设置
               _buildSettingItem(
                 context,
                 appColors: appColors,
-                icon: Icons.location_on_outlined,
-                label: location ?? '你在哪儿？',
-                onTap: () => _showLocationPicker(context),
-              ),
-              Divider(height: 1, color: appColors?.dividerColor),
-              // 公开可见
-              _buildSettingItem(
-                context,
-                appColors: appColors,
-                icon: Icons.visibility_outlined,
+                icon: visibilityIcon,
                 label: visibilityText,
                 onTap: () => _showVisibilityDialog(context),
               ),
@@ -706,33 +757,6 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
     }
   }
 
-  /// 插入话题标签
-  void _insertTopicTag(String topic) {
-    final currentText = _contentController.text;
-    final cursorPos = _contentController.selection.baseOffset;
-    final tagText = '#$topic ';
-
-    String newText;
-    int newCursorPos;
-
-    if (cursorPos < 0 || cursorPos > currentText.length) {
-      newText = currentText + tagText;
-      newCursorPos = newText.length;
-    } else {
-      newText =
-          currentText.substring(0, cursorPos) +
-          tagText +
-          currentText.substring(cursorPos);
-      newCursorPos = cursorPos + tagText.length;
-    }
-
-    _contentController.text = newText;
-    _contentController.selection = TextSelection.collapsed(
-      offset: newCursorPos,
-    );
-    ref.read(postEditorProvider.notifier).setContent(newText);
-  }
-
   /// 处理关闭按钮点击
   Future<void> _handleClose(BuildContext context) async {
     final editorState = ref.read(postEditorProvider);
@@ -788,32 +812,35 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
     }
   }
 
-  /// 显示位置选择器
-  void _showLocationPicker(BuildContext context) {
-    // TODO: 实现位置选择器
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('设置位置'),
-        content: TextField(
-          decoration: const InputDecoration(hintText: '请输入位置'),
-          onSubmitted: (value) {
-            ref.read(postEditorProvider.notifier).setLocation(value);
-            Navigator.pop(context);
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
-    );
-  }
+  /// 显示位置选择器（暂时禁用）
+  // void _showLocationPicker(BuildContext context) {
+  //   // 先取消焦点
+  //   // FocusManager.instance.primaryFocus?.unfocus();
+
+  //   LocationPickerSheet.show(
+  //     context,
+  //     currentLocation: ref.read(postEditorProvider).location,
+  //     onLocationSelected: (location) {
+  //       if (location != null) {
+  //         // 使用 toJsonString() 保存完整位置信息（包含经纬度）
+  //         ref
+  //             .read(postEditorProvider.notifier)
+  //             .setLocation(location.toJsonString());
+  //       } else {
+  //         ref.read(postEditorProvider.notifier).setLocation(null);
+  //       }
+  //     },
+  //   ).then((_) {
+  //     // 弹窗关闭后再次取消焦点
+  //     FocusManager.instance.primaryFocus?.unfocus();
+  //   });
+  // }
 
   /// 显示可见性选择对话框
   void _showVisibilityDialog(BuildContext context) {
+    // 先取消焦点
+    FocusManager.instance.primaryFocus?.unfocus();
+
     VisibilityDialog.show(
       context,
       currentVisibility: ref.read(postEditorProvider).visibility,
@@ -823,12 +850,17 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
       onSelectFriendsTap: () {
         _showFriendSelector(context);
       },
-    );
+    ).then((_) {
+      // 弹窗关闭后再次取消焦点
+      FocusManager.instance.primaryFocus?.unfocus();
+    });
   }
 
   /// 显示好友选择器（占位符，功能待确定）
   void _showFriendSelector(BuildContext context) {
     // TODO: 好友选择功能待确定，当前使用占位符
+    // FocusManager.instance.primaryFocus?.unfocus();
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -841,39 +873,210 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
           ),
         ],
       ),
+    ).then((_) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    });
+  }
+
+  /// 显示积分设置底部弹窗
+  void _showPointsDialog(BuildContext context) {
+    // 先取消焦点
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    final currentPoints = ref.read(postEditorProvider).points ?? 0;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (context) => _PointsBottomSheet(
+        currentPoints: currentPoints,
+        onPointsConfirmed: (points) {
+          ref.read(postEditorProvider.notifier).setPoints(points);
+        },
+      ),
+    ).then((_) {
+      // 弹窗关闭后再次取消焦点
+      FocusManager.instance.primaryFocus?.unfocus();
+    });
+  }
+}
+
+/// 积分设置底部弹窗
+class _PointsBottomSheet extends StatefulWidget {
+  /// 当前积分值
+  final int currentPoints;
+
+  /// 积分确认回调
+  final Function(int) onPointsConfirmed;
+
+  const _PointsBottomSheet({
+    required this.currentPoints,
+    required this.onPointsConfirmed,
+  });
+
+  @override
+  State<_PointsBottomSheet> createState() => _PointsBottomSheetState();
+}
+
+class _PointsBottomSheetState extends State<_PointsBottomSheet> {
+  late TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.currentPoints}');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = AppColors.of(context);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: appColors?.scaffoldBackground ?? Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32.r)),
+      ),
+      // 使用 Padding 包裹，避免键盘遮挡
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 拖动指示器
+              _buildDragHandle(appColors),
+              // 标题
+              _buildTitle(appColors),
+              // 输入框
+              _buildInputField(appColors),
+              // 按钮区域
+              _buildButtons(appColors),
+              SizedBox(height: 32.h),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  /// 显示积分设置对话框
-  void _showPointsDialog(BuildContext context) {
-    final appColors = AppColors.of(context);
-    final currentPoints = ref.read(postEditorProvider).points ?? 0;
-    final controller = TextEditingController(text: '$currentPoints');
+  /// 构建拖动指示器
+  Widget _buildDragHandle(AppColors? appColors) {
+    return Container(
+      margin: EdgeInsets.only(top: 24.h),
+      width: 80.w,
+      height: 8.h,
+      decoration: BoxDecoration(
+        color: appColors?.dividerColor ?? Colors.grey[300],
+        borderRadius: BorderRadius.circular(4.r),
+      ),
+    );
+  }
 
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('设置兑换积分'),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            hintText: '请输入积分数量',
-            hintStyle: TextStyle(color: appColors?.hintText),
+  /// 构建标题
+  Widget _buildTitle(AppColors? appColors) {
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: 32.h),
+      child: Text(
+        '设置兑换积分',
+        style: TextStyle(
+          fontSize: 36.sp,
+          fontWeight: FontWeight.w600,
+          color: appColors?.defaultTextColor,
+        ),
+      ),
+    );
+  }
+
+  /// 构建输入框
+  Widget _buildInputField(AppColors? appColors) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
+      child: TextField(
+        controller: _controller,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 40.sp,
+          fontWeight: FontWeight.w600,
+          color: appColors?.defaultTextColor,
+        ),
+        decoration: InputDecoration(
+          hintText: '请输入积分数量',
+          hintStyle: TextStyle(fontSize: 32.sp, color: appColors?.hintText),
+          filled: true,
+          fillColor: appColors?.cardBackground ?? Colors.grey[100],
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16.r),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: 32.w,
+            vertical: 28.h,
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+        autofocus: true,
+      ),
+    );
+  }
+
+  /// 构建按钮区域
+  Widget _buildButtons(AppColors? appColors) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
+      child: Row(
+        children: [
+          // 取消按钮
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              style: OutlinedButton.styleFrom(
+                padding: EdgeInsets.symmetric(vertical: 28.h),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16.r),
+                ),
+                side: BorderSide(
+                  color: appColors?.dividerColor ?? Colors.grey[300]!,
+                ),
+              ),
+              child: Text(
+                '取消',
+                style: TextStyle(
+                  fontSize: 32.sp,
+                  color: appColors?.defaultTextColor,
+                ),
+              ),
+            ),
           ),
-          TextButton(
-            onPressed: () {
-              final points = int.tryParse(controller.text) ?? 0;
-              ref.read(postEditorProvider.notifier).setPoints(points);
-              Navigator.pop(context);
-            },
-            child: const Text('确定'),
+          SizedBox(width: 24.w),
+          // 确定按钮
+          Expanded(
+            child: ElevatedButton(
+              onPressed: () {
+                final points = int.tryParse(_controller.text) ?? 0;
+                widget.onPointsConfirmed(points);
+                Navigator.pop(context);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: appColors?.primaryBlue ?? Colors.blue,
+                padding: EdgeInsets.symmetric(vertical: 28.h),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16.r),
+                ),
+              ),
+              child: Text(
+                '确定',
+                style: TextStyle(fontSize: 32.sp, color: Colors.white),
+              ),
+            ),
           ),
         ],
       ),

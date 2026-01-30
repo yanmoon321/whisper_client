@@ -99,6 +99,37 @@ class SubCommentListResponse {
   }
 }
 
+class UserInfoResponse {
+  final bool success;
+  final String message;
+  final String? userPeerId;
+  final String? nickname;
+  final String? avatarPath;
+  final String? intro;
+
+  const UserInfoResponse({
+    required this.success,
+    required this.message,
+    required this.userPeerId,
+    required this.nickname,
+    required this.avatarPath,
+    required this.intro,
+  });
+
+  factory UserInfoResponse.fromJson(Map<String, dynamic> json) {
+    final rawUserInfo = json['user_info'];
+    final userInfo = rawUserInfo is Map<String, dynamic> ? rawUserInfo : null;
+    return UserInfoResponse(
+      success: json['success'] == true,
+      message: json['message']?.toString() ?? '',
+      userPeerId: userInfo?['user_peer_id']?.toString(),
+      nickname: userInfo?['nickname']?.toString(),
+      avatarPath: userInfo?['avatar_path']?.toString(),
+      intro: userInfo?['intro']?.toString(),
+    );
+  }
+}
+
 /// 创建附件响应
 class CreateAttachmentResponse {
   final bool success;
@@ -288,6 +319,82 @@ class CommunityRepository {
 
   CommunityRepository(this._api);
 
+  Future<UserInfoResponse> getUserProfile({
+    required String username,
+    String? host,
+  }) async {
+    try {
+      debugPrint(
+        '[CommunityRepository] getUserProfile 请求: username=$username, host=$host',
+      );
+      final response = await _api.getUserProfile(
+        username: username,
+        host: host,
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        debugPrint('[CommunityRepository] getUserProfile 原始响应: $data');
+        final result = UserInfoResponse.fromJson(data);
+        debugPrint(
+          '[CommunityRepository] c 解析结果: '
+          'success=${result.success}, '
+          'message=${result.message}, '
+          'userPeerId=${result.userPeerId}, '
+          'nickname=${result.nickname}, '
+          'avatarPath=${result.avatarPath}, '
+          'intro=${result.intro}',
+        );
+        return result;
+      }
+      return const UserInfoResponse(
+        success: false,
+        message: '响应格式错误',
+        userPeerId: null,
+        nickname: null,
+        avatarPath: null,
+        intro: null,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] getUserProfile 异常: $e');
+      return UserInfoResponse(
+        success: false,
+        message: '获取用户信息失败: $e',
+        userPeerId: null,
+        nickname: null,
+        avatarPath: null,
+        intro: null,
+      );
+    }
+  }
+
+  Future<({bool success, String message})> updateUserProfile({
+    required String username,
+    required String avatarPath,
+    required String nickname,
+    required String intro,
+    String? host,
+  }) async {
+    try {
+      final response = await _api.updateUserProfile(
+        username: username,
+        avatarPath: avatarPath,
+        nickname: nickname,
+        intro: intro,
+        host: host,
+      );
+      final data = response.data;
+      if (data is Map<String, dynamic>) {
+        final success = data['success'] == true;
+        final message = data['message']?.toString() ?? '';
+        return (success: success, message: message);
+      }
+      return (success: false, message: '响应格式错误');
+    } catch (e) {
+      debugPrint('[CommunityRepository] updateUserProfile 异常: $e');
+      return (success: false, message: '更新用户信息失败: $e');
+    }
+  }
+
   /// 上传临时附件（从移动端设备上传）
   ///
   /// [fileBytes] 文件字节数据
@@ -364,6 +471,7 @@ class CommunityRepository {
         postUsername: postUsername,
         host: host,
       );
+      debugPrint('[CommunityRepository] getPosts 响应: $response');
 
       final data = response.data;
       debugPrint('[CommunityRepository] getPosts 响应类型: ${data.runtimeType}');

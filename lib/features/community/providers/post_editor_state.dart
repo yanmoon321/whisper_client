@@ -161,8 +161,28 @@ class PostEditorState {
     return carouselItems.isNotEmpty ? carouselItems.first : null;
   }
 
+  /// 从正文中解析出的标签列表（实时解析）
+  ///
+  /// 匹配 #后面紧跟中文/英文/数字/下划线 的格式
+  /// 例如: #美食 #travel #test123
+  List<String> get contentTags {
+    final regex = RegExp(r'#([\u4e00-\u9fa5\w]+)');
+    return regex
+        .allMatches(content)
+        .map((m) => m.group(1)!)
+        .toSet() // 去重
+        .toList();
+  }
+
   /// 是否可以发布（有轮播图和标题）
-  bool get canPublish => carouselItems.isNotEmpty && title.trim().isNotEmpty;
+  bool get canPublish =>
+      carouselItems.isNotEmpty &&
+      title.trim().isNotEmpty &&
+      !carouselItems.any((e) => e.isUploading || e.hasUploadError) &&
+      !attachmentItems.any((e) => e.isUploading || e.hasUploadError) &&
+      carouselIds.length == carouselItems.length &&
+      (attachmentItems.isEmpty ||
+          attachmentIds.length == attachmentItems.length);
 
   /// 是否为空（没有任何内容）
   bool get isEmpty =>
@@ -220,7 +240,8 @@ class PostEditorState {
 
   @override
   int get hashCode {
-    return Object.hash(
+    // Object.hash 最多支持 20 个参数，所以分组计算
+    final hash1 = Object.hash(
       title,
       content,
       coverIndex,
@@ -236,12 +257,16 @@ class PostEditorState {
       cursorPosition,
       hasUnsavedChanges,
       isLoadingTags,
+    );
+    final hash2 = Object.hash(
       Object.hashAll(carouselItems),
       Object.hashAll(attachmentItems),
       Object.hashAll(visibleFriendIds),
       Object.hashAll(attachmentIds),
       Object.hashAll(carouselIds),
+      Object.hashAll(suggestedTags),
     );
+    return Object.hash(hash1, hash2);
   }
 
   @override

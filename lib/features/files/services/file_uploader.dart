@@ -11,12 +11,12 @@ import '../../../core/services/nas/nas_bridge.dart';
 import 'package:pool/pool.dart'; // 滑动窗口并发
 
 // 配置常量 - LAN 模式（内网直连，高带宽低延迟）
-const int kChunkSizeLan = 20 * 1024 * 1024; // 20MB 分片
-const int kMaxConcurrencyLan = 3; // 并发数
+const int kChunkSizeLan = 30 * 1024 * 1024; // 20MB 分片
+const int kMaxConcurrencyLan = 2; // 并发数
 
 // 配置常量 - Holepunch 模式（打洞直连，公网 P2P，带宽同样充足）
-const int kChunkSizeHolepunch = 5 * 1024 * 1024; // 20MB 分片（和 LAN 一样）
-const int kMaxConcurrencyHolepunch = 4; // 并发数（和 LAN 一样）
+const int kChunkSizeHolepunch = 1 * 1024 * 1024; // 20MB 分片（和 LAN 一样）
+const int kMaxConcurrencyHolepunch = 3; // 并发数（和 LAN 一样）
 
 // 配置常量 - Relay 模式（中继连接，带宽受限于中继服务器）
 const int kChunkSizeRelay = 4 * 1024 * 1024; // 2MB 分片
@@ -163,7 +163,7 @@ class FileUploader {
 
     // 获取实际连接类型（区分 LAN、打洞直连、中继）
     final connectionInfo = await NasBridge.getConnectionInfo();
-    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+    final connectionType = connectionInfo?.type ?? 'relay';
 
     final (chunkSize, maxConcurrency, modeLabel) = _getUploadParams(
       connectionType,
@@ -221,7 +221,7 @@ class FileUploader {
 
     // 获取实际连接类型（区分 LAN、打洞直连、中继）
     final connectionInfo = await NasBridge.getConnectionInfo();
-    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+    final connectionType = connectionInfo?.type ?? 'relay';
 
     final (chunkSize, maxConcurrency, modeLabel) = _getUploadParams(
       connectionType,
@@ -469,62 +469,64 @@ class FileUploader {
     final pool = Pool(maxConcurrency);
     final futures = <Future>[];
 
-    // 提交所有分片任务到Pool (滑动窗口自动调度)
-    for (var index = 0; index < totalChunks; index++) {
-      // 注意：这里不再检查 _isCancelled，让已提交的任务继续执行
-      // 这样可以确保分片上传完成后能正确调用 complete
+    // 打开共享文件句柄
+    final sharedRaf = await file.open(mode: FileMode.read);
+    final fileMutex = _SimpleMutex();
 
-      // pool.withResource: 池满时等待,空位出现立即补上下一个
-      final future = pool.withResource(() async {
-        // 在实际上传前检查取消状态
-        if (_isCancelled && completedChunks == 0) {
-          // 如果还没有开始上传任何分片就取消了，跳过
-          debugPrint('>>> [Chunk $index] 上传被取消，跳过');
-          return;
-        }
-
-        try {
-          await _uploadSingleChunk(
-            file,
-            fileId,
-            index,
-            totalChunks,
-            fileSize,
-            chunkSize,
-          );
-
-          completedChunks++;
-          if (onProgress != null) {
-            final progress = completedChunks / totalChunks;
-            final elapsed = DateTime.now().difference(startTime).inSeconds;
-            final safeElapsed = elapsed == 0 ? 1 : elapsed;
-            final speedVal =
-                (completedChunks * chunkSize / 1024 / 1024 / safeElapsed);
-            final speed = '${speedVal.toStringAsFixed(2)} MB/s';
-            onProgress!(progress, speed);
-          }
-        } catch (e) {
-          failedChunks++;
-          debugPrint('>>> [Chunk $index] 上传失败，已失败分片数: $failedChunks');
-          rethrow;
-        }
-      });
-
-      futures.add(future);
-    }
-
-    // 等待所有分片完成
     try {
-      await Future.wait(futures);
-    } catch (e) {
-      debugPrint('>>> 分片上传过程中出现错误: $e');
-      // 如果有分片失败，抛出异常
-      if (failedChunks > 0) {
-        throw Exception('上传失败: $failedChunks 个分片上传失败');
+      // 提交所有分片任务到Pool (滑动窗口自动调度)
+      for (var index = 0; index < totalChunks; index++) {
+        // 注意：这里不再检查 _isCancelled，让已提交的任务继续执行
+        final future = pool.withResource(() async {
+          if (_isCancelled && completedChunks == 0) {
+            debugPrint('>>> [Chunk $index] 上传被取消，跳过');
+            return;
+          }
+
+          try {
+            await _uploadSingleChunk(
+              fileId,
+              index,
+              totalChunks,
+              fileSize,
+              chunkSize,
+              sharedRaf, // 传入共享句柄
+              fileMutex, // 传入锁
+            );
+
+            completedChunks++;
+            if (onProgress != null) {
+              final progress = completedChunks / totalChunks;
+              final elapsed = DateTime.now().difference(startTime).inSeconds;
+              final safeElapsed = elapsed == 0 ? 1 : elapsed;
+              final speedVal =
+                  (completedChunks * chunkSize / 1024 / 1024 / safeElapsed);
+              final speed = '${speedVal.toStringAsFixed(2)} MB/s';
+              onProgress!(progress, speed);
+            }
+          } catch (e) {
+            failedChunks++;
+            debugPrint('>>> [Chunk $index] 上传失败，已失败分片数: $failedChunks');
+            rethrow;
+          }
+        });
+
+        futures.add(future);
       }
-      rethrow;
+
+      // 等待所有分片完成
+      try {
+        await Future.wait(futures);
+      } catch (e) {
+        debugPrint('>>> 分片上传过程中出现错误: $e');
+        if (failedChunks > 0) {
+          throw Exception('上传失败: $failedChunks 个分片上传失败');
+        }
+        rethrow;
+      }
     } finally {
       await pool.close();
+      await sharedRaf.close(); // 关闭共享句柄
     }
 
     debugPrint(
@@ -533,21 +535,19 @@ class FileUploader {
   }
 
   Future<void> _uploadSingleChunk(
-    File file,
     String fileId,
     int index,
     int totalChunks,
     int totalFileSize,
     int chunkSize,
+    RandomAccessFile sharedRaf,
+    _SimpleMutex mutex,
   ) async {
     int retryCount = 0;
-    // 根据连接类型设置重试次数：中继5次，打洞4次，局域网3次
+    // 获取实际连接类型（区分 LAN、打洞直连、中继）
     final connectionInfo = await NasBridge.getConnectionInfo();
-    final connectionType = connectionInfo?['type'] as String? ?? 'relay';
+    final connectionType = connectionInfo?.type ?? 'relay';
     final maxRetries = _getMaxRetries(connectionType);
-
-    // 打开文件句柄
-    final raf = await file.open(mode: FileMode.read);
 
     try {
       while (true) {
@@ -555,9 +555,15 @@ class FileUploader {
           final offset = index * chunkSize;
           final size = min(chunkSize, totalFileSize - offset);
 
-          await raf.setPosition(offset);
-          final bytes = await raf.read(size);
-          // 不再base64编码,直接传递原始字节
+          // 关键优化：加锁读取，复用句柄，减少 Syscall
+          Uint8List bytes;
+          await mutex.lock();
+          try {
+            await sharedRaf.setPosition(offset);
+            bytes = await sharedRaf.read(size);
+          } finally {
+            mutex.unlock();
+          }
 
           debugPrint(
             '>>> [Chunk $index] 开始上传 (尝试: ${retryCount + 1}/$maxRetries)... Size: ${bytes.length}',
@@ -624,8 +630,8 @@ class FileUploader {
           // continue 继续下一次循环
         }
       }
-    } finally {
-      await raf.close();
+    } catch (e) {
+      rethrow;
     }
   }
 
@@ -678,6 +684,25 @@ class FileUploader {
         return 4; // 打洞直连可能有波动
       default:
         return 5; // 中继连接不稳定，多重试
+    }
+  }
+}
+
+/// 一个简单的互斥锁实现
+class _SimpleMutex {
+  Completer<void>? _completer;
+
+  Future<void> lock() async {
+    while (_completer != null) {
+      await _completer!.future;
+    }
+    _completer = Completer<void>();
+  }
+
+  void unlock() {
+    if (_completer != null && !_completer!.isCompleted) {
+      _completer!.complete();
+      _completer = null;
     }
   }
 }

@@ -43,6 +43,23 @@ extension ConnectionStateX on ConnectionState {
   bool get hasValidLanUrl =>
       currentBaseUrl != null && !currentBaseUrl!.contains('127.0.0.1');
 
+  bool get hasRelayBackup =>
+      (availablePathMask & ConnectionState.pathRelay) != 0 &&
+      primaryPath != 'relay';
+
+  String? get primaryPathText {
+    switch (primaryPath) {
+      case 'direct_lan':
+        return '局域网直连';
+      case 'direct_holepunch':
+        return '打洞直连';
+      case 'relay':
+        return '中继连接';
+      default:
+        return null;
+    }
+  }
+
   /// 是否有失败原因
   bool get hasFailureReason => failureReason != null;
 

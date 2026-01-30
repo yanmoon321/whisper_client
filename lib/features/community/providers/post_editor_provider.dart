@@ -90,6 +90,85 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     state = state.copyWith(content: content, hasUnsavedChanges: true);
   }
 
+  /// 插入标签到正文末尾
+  ///
+  /// [tagName] 标签名称（不含 #）
+  /// 会在正文末尾添加 "#标签名 " 格式
+  void insertTagToContent(String tagName) {
+    final trimmed = tagName.trim();
+    if (trimmed.isEmpty) return;
+
+    // 检查正文中是否已存在该标签
+    if (state.contentTags.contains(trimmed)) {
+      debugPrint('[PostEditorNotifier] 标签已存在于正文中: $trimmed');
+      return;
+    }
+
+    // 在正文末尾添加标签
+    final currentContent = state.content;
+    final newContent = currentContent.isEmpty
+        ? '#$trimmed '
+        : '$currentContent #$trimmed ';
+    final newCursorPosition = newContent.length;
+
+    state = state.copyWith(
+      content: newContent,
+      cursorPosition: newCursorPosition,
+      hasUnsavedChanges: true,
+    );
+    debugPrint('[PostEditorNotifier] 插入标签到正文: #$trimmed');
+  }
+
+  /// 从正文中移除标签
+  ///
+  /// [tagName] 标签名称（不含 #）
+  /// 会移除正文中 "#标签名" 及其后面的空格（如果有）
+  void removeTagFromContent(String tagName) {
+    final trimmed = tagName.trim();
+    if (trimmed.isEmpty) return;
+
+    final content = state.content;
+    final tagPattern = '#$trimmed';
+
+    // 找到标签位置
+    final index = content.indexOf(tagPattern);
+    if (index == -1) return;
+
+    // 计算要删除的范围（包括标签后面的空格）
+    var endIndex = index + tagPattern.length;
+    if (endIndex < content.length && content[endIndex] == ' ') {
+      endIndex++; // 包括后面的空格
+    }
+
+    // 删除标签
+    final newContent =
+        content.substring(0, index) + content.substring(endIndex);
+
+    state = state.copyWith(
+      content: newContent,
+      cursorPosition: newContent.length,
+      hasUnsavedChanges: true,
+    );
+    debugPrint('[PostEditorNotifier] 从正文移除标签: #$trimmed');
+  }
+
+  /// 开始新建标签（在正文末尾插入 # 并聚焦）
+  ///
+  /// 返回新的光标位置，供 UI 聚焦使用
+  int startNewTag() {
+    final currentContent = state.content;
+    final newContent = currentContent.isEmpty ? '#' : '$currentContent #';
+    final newCursorPosition = newContent.length;
+
+    state = state.copyWith(
+      content: newContent,
+      cursorPosition: newCursorPosition,
+      hasUnsavedChanges: true,
+    );
+    debugPrint('[PostEditorNotifier] 开始新建标签，光标位置: $newCursorPosition');
+    return newCursorPosition;
+  }
+
   /// 添加轮播图（仅图片/视频）
   ///
   /// 添加到轮播图区域，usage = carousel
@@ -103,11 +182,11 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   /// 添加到轮播图区域，usage = carousel
   /// 会调用 createAttachment 接口创建附件信息
   ///
-  /// 流程（渐进式更新）：
+  /// 流程（优化版）：
   /// 1. 先将待上传项添加到 carouselItems（本地图片直接显示预览，NAS 图片标记 isUploading）
-  /// 2. 并行执行：本地文件上传 + NAS 图片下载预览
-  /// 3. 每个文件完成后立即更新对应项的状态
-  /// 4. 所有上传完成后调用 createAttachment API
+  /// 2. 本地文件上传到临时目录
+  /// 3. 调用 createAttachment API
+  /// 4. 成功后，下载 NAS 图片预览
   Future<bool> addCarouselList(List<PostAttachment> items) async {
     if (items.isEmpty) return true;
 
@@ -129,7 +208,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
     // 1. 先将待上传项添加到列表
     // 本地图片：有 localFilePath，UI 可以直接显示，但标记 isUploading 表示还在上传
-    // NAS 图片：标记 isUploading，需要下载预览图
+    // NAS 图片：标记 isUploading，等待 createAttachment 成功后再下载预览
     final uploadingItems = items
         .map((item) => item.copyWith(isUploading: true))
         .toList();
@@ -147,14 +226,10 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     );
 
     try {
-      // 2. 并行处理：本地文件上传 + NAS 图片下载预览
-      // 使用 List 存储处理结果，保持顺序
+      // 2. 只上传本地文件（NAS 文件暂时保持 isUploading 状态）
       final processedItems = List<PostAttachment?>.filled(items.length, null);
-      // 记录每个项目的错误状态
       final itemErrors = List<bool>.filled(items.length, false);
-
-      // 创建所有任务
-      final futures = <Future<void>>[];
+      final localUploadFutures = <Future<void>>[];
 
       for (int i = 0; i < items.length; i++) {
         final item = items[i];
@@ -162,7 +237,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
         if (item.source == AttachmentSourceType.local) {
           // 本地文件：上传到临时目录
-          futures.add(
+          localUploadFutures.add(
             _uploadSingleLocalFile(
               item: item,
               index: i,
@@ -172,31 +247,31 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
             ),
           );
         } else {
-          // NAS 文件：下载预览图
-          futures.add(
-            _downloadSingleNasImage(
-              item: item,
-              index: i,
-              targetIndex: targetIndex,
-              username: currentUsername,
-              processedItems: processedItems,
-            ),
-          );
+          // NAS 文件：暂时保持原样，等待 createAttachment 成功后再下载预览
+          processedItems[i] = item;
         }
       }
 
-      // 等待所有任务完成
-      await Future.wait(futures);
+      // 等待本地文件上传完成
+      if (localUploadFutures.isNotEmpty) {
+        await Future.wait(localUploadFutures);
+      }
 
       // 检查是否有上传失败的项目
       final hasAnyError = itemErrors.any((e) => e);
       if (hasAnyError) {
-        // 有失败项目，但保留所有项目，让用户选择重试或删除
+        // 有失败项目，标记所有项目为失败
+        for (int i = startIndex; i < state.carouselItems.length; i++) {
+          final currentItem = state.carouselItems[i];
+          if (!currentItem.hasUploadError) {
+            _updateCarouselItemFailed(i, currentItem, '部分文件上传失败');
+          }
+        }
         final failedCount = itemErrors.where((e) => e).length;
-        debugPrint('[PostEditorNotifier] $failedCount 个文件上传失败，保留项目供用户重试');
+        debugPrint('[PostEditorNotifier] $failedCount 个文件上传失败');
         state = state.copyWith(
           isUploadingCarousel: false,
-          error: '$failedCount 个文件上传失败，请重试或删除',
+          error: '$failedCount 个文件上传失败，请重试',
         );
         return false;
       }
@@ -253,7 +328,16 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         debugPrint(
           '[PostEditorNotifier] createAttachment 失败: ${response.message}',
         );
-        // 不移除项目，因为预览已经显示了，只是标记上传失败
+        // 标记所有项目为失败
+        for (int i = startIndex; i < startIndex + validItems.length; i++) {
+          if (i >= 0 && i < state.carouselItems.length) {
+            _updateCarouselItemFailed(
+              i,
+              state.carouselItems[i],
+              response.message,
+            );
+          }
+        }
         state = state.copyWith(
           isUploadingCarousel: false,
           error: '添加轮播图失败: ${response.message}',
@@ -265,16 +349,47 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
       debugPrint('  tempPostId: ${response.tempPostId}');
       debugPrint('  新增 carouselIds: ${response.carouselIds}');
 
-      // 4. 更新 carouselIds 和 tempPostId
-      // 注意：每个文件完成时已经通过 _updateCarouselItemCompleted 更新了 isUploading
+      // 4. createAttachment 成功后，更新 carouselIds
       final newCarouselIds = [...state.carouselIds, ...response.carouselIds];
 
       state = state.copyWith(
         carouselIds: newCarouselIds,
         tempPostId: response.tempPostId,
         hasUnsavedChanges: true,
-        isUploadingCarousel: false,
       );
+
+      // 5. 下载 NAS 图片预览（createAttachment 成功后才下载）
+      final nasDownloadFutures = <Future<void>>[];
+      for (int i = 0; i < validItems.length; i++) {
+        final item = validItems[i];
+        final targetIndex = startIndex + i;
+
+        if (item.source == AttachmentSourceType.nas) {
+          nasDownloadFutures.add(
+            _downloadSingleNasImage(
+              item: item,
+              index: i,
+              targetIndex: targetIndex,
+              username: currentUsername,
+              processedItems: processedItems,
+            ),
+          );
+        } else {
+          // 本地文件已经上传完成，标记为完成
+          _updateCarouselItemCompleted(targetIndex, item);
+        }
+      }
+
+      // 等待 NAS 图片下载完成（不阻塞返回，后台下载）
+      if (nasDownloadFutures.isNotEmpty) {
+        // 使用 Future.wait 但不等待，让下载在后台进行
+        Future.wait(nasDownloadFutures).then((_) {
+          debugPrint('[PostEditorNotifier] 所有 NAS 图片预览下载完成');
+          state = state.copyWith(isUploadingCarousel: false);
+        });
+      } else {
+        state = state.copyWith(isUploadingCarousel: false);
+      }
 
       debugPrint('  总 carouselItems: ${state.carouselItems.length}');
       debugPrint('  总 carouselIds: $newCarouselIds');
@@ -282,9 +397,11 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
       return true;
     } catch (e) {
       debugPrint('[PostEditorNotifier] addCarouselList error: $e');
-      // 上传失败时，移除之前添加的上传中项
-      _removeUploadingItems(startIndex);
-      state = state.copyWith(error: '添加轮播图失败: $e');
+      // 上传失败时，标记所有项目为失败
+      for (int i = startIndex; i < state.carouselItems.length; i++) {
+        _updateCarouselItemFailed(i, state.carouselItems[i], '$e');
+      }
+      state = state.copyWith(isUploadingCarousel: false, error: '添加轮播图失败: $e');
       return false;
     }
   }
@@ -479,8 +596,8 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
     final item = state.carouselItems[index];
 
-    // 只处理有上传错误的本地文件
-    if (!item.hasUploadError || item.source != AttachmentSourceType.local) {
+    // 只处理有上传错误的项
+    if (!item.hasUploadError) {
       return;
     }
 
@@ -499,6 +616,17 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     }
 
     try {
+      // 优化：如果本地文件已有 fileUuidName，跳过上传
+      if (item.source == AttachmentSourceType.local &&
+          item.fileUuidName != null &&
+          item.fileUuidName!.isNotEmpty) {
+        debugPrint('[PostEditorNotifier] 本地文件已有 UUID，跳过上传: ${item.fileName}');
+        // 直接更新为完成状态
+        _updateCarouselItemCompleted(index, item);
+        await _tryCreateAttachmentForPendingItems();
+        return;
+      }
+
       debugPrint('[PostEditorNotifier] 重试上传本地文件: ${item.fileName}');
 
       if (item.localFilePath == null || item.localFilePath!.isEmpty) {
@@ -555,11 +683,18 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   ///
   /// 当所有项目都上传成功后，调用 createAttachment API
   Future<void> _tryCreateAttachmentForPendingItems() async {
-    // 检查是否有上传中或失败的项目
-    final hasUploadingOrFailed = state.carouselItems.any(
-      (item) => item.isUploading || item.hasUploadError,
-    );
-    if (hasUploadingOrFailed) {
+    final pendingStart = state.carouselIds.length;
+    final hasBlockingItem = state.carouselItems.sublist(pendingStart).any((
+      item,
+    ) {
+      if (item.hasUploadError) return true;
+      if (item.source == AttachmentSourceType.local) {
+        final uuid = item.fileUuidName;
+        if (uuid == null || uuid.isEmpty) return true;
+      }
+      return false;
+    });
+    if (hasBlockingItem) {
       debugPrint('[PostEditorNotifier] 还有项目在上传中或失败，暂不创建附件');
       return;
     }
@@ -578,8 +713,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
       return;
     }
 
-    // 获取待处理的项目（从 carouselIds.length 开始的项目）
-    final pendingItems = state.carouselItems.sublist(state.carouselIds.length);
+    final pendingItems = state.carouselItems.sublist(pendingStart);
 
     // 构建附件信息
     final attachmentInfos = <AttachmentInfo>[];
@@ -629,6 +763,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     debugPrint('  attachments: ${attachmentInfos.length} 个');
 
     try {
+      state = state.copyWith(isUploadingCarousel: true, clearError: true);
       final response = await _repository.createAttachment(
         username: currentUsername,
         attachments: attachmentInfos,
@@ -639,7 +774,18 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         debugPrint(
           '[PostEditorNotifier] createAttachment 失败: ${response.message}',
         );
-        state = state.copyWith(error: '创建附件失败: ${response.message}');
+        final start = state.carouselIds.length;
+        for (int i = start; i < state.carouselItems.length; i++) {
+          _updateCarouselItemFailed(
+            i,
+            state.carouselItems[i],
+            response.message,
+          );
+        }
+        state = state.copyWith(
+          isUploadingCarousel: false,
+          error: '创建附件失败: ${response.message}',
+        );
         return;
       }
 
@@ -653,13 +799,289 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         carouselIds: newCarouselIds,
         tempPostId: response.tempPostId,
         hasUnsavedChanges: true,
+        isUploadingCarousel: false,
       );
+
+      final start = newCarouselIds.length - response.carouselIds.length;
+      for (int i = start; i < newCarouselIds.length; i++) {
+        if (i >= 0 && i < state.carouselItems.length) {
+          _updateCarouselItemCompleted(i, state.carouselItems[i]);
+        }
+      }
 
       debugPrint('  总 carouselIds: $newCarouselIds');
     } catch (e) {
       debugPrint('[PostEditorNotifier] createAttachment 异常: $e');
-      state = state.copyWith(error: '创建附件失败: $e');
+      final start = state.carouselIds.length;
+      for (int i = start; i < state.carouselItems.length; i++) {
+        _updateCarouselItemFailed(i, state.carouselItems[i], '$e');
+      }
+      state = state.copyWith(isUploadingCarousel: false, error: '创建附件失败: $e');
     }
+  }
+
+  Future<void> retryCarouselCreateAttachment() async {
+    debugPrint('[PostEditorNotifier] retryCarouselCreateAttachment 开始');
+    debugPrint('  isUploadingCarousel: ${state.isUploadingCarousel}');
+    debugPrint('  carouselIds.length: ${state.carouselIds.length}');
+    debugPrint('  carouselItems.length: ${state.carouselItems.length}');
+
+    if (state.isUploadingCarousel) {
+      debugPrint('[PostEditorNotifier] 正在上传中，跳过重试');
+      return;
+    }
+    if (state.carouselIds.length >= state.carouselItems.length) {
+      debugPrint('[PostEditorNotifier] 所有项目都已创建，跳过重试');
+      return;
+    }
+
+    final start = state.carouselIds.length;
+
+    // 检查是否有正在上传的项目
+    var hasUploading = false;
+    for (int i = start; i < state.carouselItems.length; i++) {
+      final item = state.carouselItems[i];
+      debugPrint(
+        '  检查项目 $i: isUploading=${item.isUploading}, hasUploadError=${item.hasUploadError}, source=${item.source}, fileUuidName=${item.fileUuidName}',
+      );
+      if (item.isUploading) {
+        hasUploading = true;
+      }
+    }
+    if (hasUploading) {
+      debugPrint('[PostEditorNotifier] 有媒体正在处理中，显示错误');
+      state = state.copyWith(error: '媒体处理中，请稍后');
+      return;
+    }
+
+    debugPrint('[PostEditorNotifier] 准备重试，更新状态为上传中...');
+
+    // 标记所有待处理项目为上传中
+    final updated = List<PostAttachment>.from(state.carouselItems);
+    for (int i = start; i < updated.length; i++) {
+      updated[i] = updated[i].copyWith(
+        isUploading: true,
+        hasUploadError: false,
+      );
+    }
+    state = state.copyWith(
+      carouselItems: updated,
+      isUploadingCarousel: true,
+      clearError: true,
+    );
+
+    final currentUsername = ref.read(authProvider).username ?? '';
+    if (currentUsername.isEmpty) {
+      _revertRetryState(start, '无法获取用户信息');
+      return;
+    }
+
+    // 第一步：上传缺少 fileUuidName 的本地文件
+    final pendingItems = state.carouselItems.sublist(start);
+    final uploadResults = List<PostAttachment>.from(pendingItems);
+    var hasUploadError = false;
+
+    for (int i = 0; i < pendingItems.length; i++) {
+      final item = pendingItems[i];
+      final targetIndex = start + i;
+
+      // 只处理本地文件且缺少 fileUuidName 的情况
+      if (item.source == AttachmentSourceType.local &&
+          (item.fileUuidName == null || item.fileUuidName!.isEmpty)) {
+        debugPrint('[PostEditorNotifier] 上传本地文件: ${item.fileName}');
+
+        if (item.localFilePath == null || item.localFilePath!.isEmpty) {
+          debugPrint('[PostEditorNotifier] 本地文件路径无效: ${item.fileName}');
+          hasUploadError = true;
+          _updateCarouselItemFailed(targetIndex, item, '文件路径无效');
+          continue;
+        }
+
+        try {
+          final file = File(item.localFilePath!);
+          if (!await file.exists()) {
+            debugPrint('[PostEditorNotifier] 文件不存在: ${item.localFilePath}');
+            hasUploadError = true;
+            _updateCarouselItemFailed(targetIndex, item, '文件不存在');
+            continue;
+          }
+
+          final fileBytes = await file.readAsBytes();
+          const maxSize = 10 * 1024 * 1024;
+          if (fileBytes.length > maxSize) {
+            debugPrint('[PostEditorNotifier] 文件过大: ${fileBytes.length}');
+            hasUploadError = true;
+            _updateCarouselItemFailed(targetIndex, item, '文件过大（最大 10MB）');
+            continue;
+          }
+
+          final uploadResult = await _repository.uploadTempAttachment(
+            fileBytes: fileBytes,
+            fileName: item.fileName,
+          );
+
+          if (!uploadResult.success || uploadResult.fileUuidName == null) {
+            debugPrint('[PostEditorNotifier] 上传失败: ${uploadResult.message}');
+            hasUploadError = true;
+            _updateCarouselItemFailed(targetIndex, item, uploadResult.message);
+            continue;
+          }
+
+          debugPrint('[PostEditorNotifier] 上传成功: ${uploadResult.fileUuidName}');
+
+          // 更新 uploadResults 中的 fileUuidName
+          uploadResults[i] = item.copyWith(
+            fileUuidName: uploadResult.fileUuidName,
+            isUploading: true, // 保持上传中状态，等待 createAttachment
+            hasUploadError: false,
+          );
+
+          // 同步更新 state 中的项目
+          final stateUpdated = List<PostAttachment>.from(state.carouselItems);
+          stateUpdated[targetIndex] = uploadResults[i];
+          state = state.copyWith(carouselItems: stateUpdated);
+        } catch (e) {
+          debugPrint('[PostEditorNotifier] 上传异常: $e');
+          hasUploadError = true;
+          _updateCarouselItemFailed(targetIndex, item, '$e');
+          continue;
+        }
+      } else {
+        // 本地文件已有 UUID 或 NAS 文件，保持原样
+        uploadResults[i] = item.copyWith(
+          isUploading: true,
+          hasUploadError: false,
+        );
+      }
+    }
+
+    // 如果有上传错误，停止后续处理，恢复所有项目状态
+    if (hasUploadError) {
+      debugPrint('[PostEditorNotifier] 有文件上传失败，停止 createAttachment');
+      // 恢复所有项目状态（除了已经标记为失败的）
+      final reverted = List<PostAttachment>.from(state.carouselItems);
+      for (int i = start; i < reverted.length; i++) {
+        final currentItem = reverted[i];
+        // 如果不是已经标记为失败的项目，恢复为失败状态
+        if (!currentItem.hasUploadError) {
+          reverted[i] = currentItem.copyWith(
+            isUploading: false,
+            hasUploadError: true,
+          );
+        }
+      }
+      state = state.copyWith(
+        carouselItems: reverted,
+        isUploadingCarousel: false,
+        error: '部分文件上传失败，请重试',
+      );
+      return;
+    }
+
+    // 第二步：调用 createAttachment
+    final attachmentInfos = <AttachmentInfo>[];
+    for (final item in uploadResults) {
+      if (item.source == AttachmentSourceType.local) {
+        if (item.fileUuidName == null) {
+          debugPrint(
+            '[PostEditorNotifier] 本地文件缺少 fileUuidName: ${item.fileName}',
+          );
+          continue;
+        }
+        attachmentInfos.add(
+          AttachmentInfo.local(
+            usage: AttachmentUsage.carousel,
+            fileUuidName: item.fileUuidName!,
+            fileName: item.fileName,
+            fileType: item.fileType,
+          ),
+        );
+      } else {
+        final nasPath = _buildNasAttachmentPath(
+          storageUuid: item.storageUuid ?? '',
+          username: currentUsername,
+          filePath: item.path,
+        );
+        attachmentInfos.add(
+          AttachmentInfo.nas(
+            usage: AttachmentUsage.carousel,
+            fileUuidName: item.fileUuidName ?? '',
+            fileName: item.fileName,
+            fileType: item.fileType,
+            path: nasPath,
+          ),
+        );
+      }
+    }
+
+    if (attachmentInfos.isEmpty) {
+      _revertRetryState(start, '没有有效的附件信息');
+      return;
+    }
+
+    debugPrint('[PostEditorNotifier] 调用 createAttachment (重试)...');
+    debugPrint('  tempPostId: ${state.tempPostId}');
+    debugPrint('  attachments: ${attachmentInfos.length} 个');
+
+    try {
+      final response = await _repository.createAttachment(
+        username: currentUsername,
+        attachments: attachmentInfos,
+        tempPostId: state.tempPostId,
+      );
+
+      if (!response.success) {
+        debugPrint(
+          '[PostEditorNotifier] createAttachment 重试失败: ${response.message}',
+        );
+        _revertRetryState(start, response.message);
+        return;
+      }
+
+      debugPrint('[PostEditorNotifier] createAttachment 重试成功!');
+      debugPrint('  tempPostId: ${response.tempPostId}');
+      debugPrint('  新增 carouselIds: ${response.carouselIds}');
+
+      final newCarouselIds = [...state.carouselIds, ...response.carouselIds];
+
+      // 更新状态为成功
+      final successUpdated = List<PostAttachment>.from(state.carouselItems);
+      for (int i = start; i < successUpdated.length; i++) {
+        successUpdated[i] = successUpdated[i].copyWith(
+          isUploading: false,
+          hasUploadError: false,
+        );
+      }
+
+      state = state.copyWith(
+        carouselItems: successUpdated,
+        carouselIds: newCarouselIds,
+        tempPostId: response.tempPostId,
+        hasUnsavedChanges: true,
+        isUploadingCarousel: false,
+      );
+
+      debugPrint('  总 carouselIds: $newCarouselIds');
+    } catch (e) {
+      debugPrint('[PostEditorNotifier] createAttachment 重试异常: $e');
+      _revertRetryState(start, '$e');
+    }
+  }
+
+  /// 重试失败时恢复状态
+  void _revertRetryState(int start, String? errorMessage) {
+    final reverted = List<PostAttachment>.from(state.carouselItems);
+    for (int i = start; i < reverted.length; i++) {
+      reverted[i] = reverted[i].copyWith(
+        isUploading: false,
+        hasUploadError: true,
+      );
+    }
+    state = state.copyWith(
+      carouselItems: reverted,
+      isUploadingCarousel: false,
+      error: '创建附件失败: ${errorMessage ?? "未知错误"}',
+    );
   }
 
   /// 重试下载轮播图预览
@@ -678,7 +1100,10 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
     // 标记为加载中
     final newCarouselItems = List<PostAttachment>.from(state.carouselItems);
-    newCarouselItems[index] = item.copyWith(isUploading: true);
+    newCarouselItems[index] = item.copyWith(
+      isUploading: true,
+      hasUploadError: false,
+    );
     state = state.copyWith(carouselItems: newCarouselItems);
 
     final currentUsername = ref.read(authProvider).username ?? '';
@@ -690,6 +1115,14 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     }
 
     try {
+      // 优化：如果已有缩略图数据，跳过下载
+      if (item.thumbnailData != null && item.thumbnailData!.isNotEmpty) {
+        debugPrint('[PostEditorNotifier] 已有缩略图，跳过下载: ${item.fileName}');
+        _updateCarouselItemCompleted(index, item);
+        await _tryCreateAttachmentForPendingItems();
+        return;
+      }
+
       debugPrint('[PostEditorNotifier] 重试下载 NAS 图片: ${item.fullPath}');
 
       final api = ref.read(connectionProvider.notifier).api;
@@ -725,47 +1158,32 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
           height: height,
           thumbnailData: bytes,
           isUploading: false,
+          hasUploadError: false,
         );
         state = state.copyWith(carouselItems: updatedItems);
+
+        // 关键修复：重试成功后，尝试进行后续的 createAttachment
+        await _tryCreateAttachmentForPendingItems();
       } else {
         debugPrint('[PostEditorNotifier] 重试下载失败');
         // 恢复为失败状态
         final updatedItems = List<PostAttachment>.from(state.carouselItems);
-        updatedItems[index] = item.copyWith(isUploading: false);
+        updatedItems[index] = item.copyWith(
+          isUploading: false,
+          hasUploadError: true,
+        );
         state = state.copyWith(carouselItems: updatedItems);
       }
     } catch (e) {
       debugPrint('[PostEditorNotifier] 重试下载异常: $e');
       // 恢复为失败状态
       final updatedItems = List<PostAttachment>.from(state.carouselItems);
-      updatedItems[index] = item.copyWith(isUploading: false);
+      updatedItems[index] = item.copyWith(
+        isUploading: false,
+        hasUploadError: true,
+      );
       state = state.copyWith(carouselItems: updatedItems);
     }
-  }
-
-  /// 移除从 startIndex 开始的上传中项
-  ///
-  /// 用于上传失败时清理之前添加的占位项
-  void _removeUploadingItems(int startIndex) {
-    if (startIndex >= state.carouselItems.length) return;
-
-    final remainingItems = state.carouselItems.sublist(0, startIndex);
-
-    // 更新封面索引
-    int? newCoverIndex = state.coverIndex;
-    if (remainingItems.isEmpty) {
-      newCoverIndex = null;
-    } else if (state.coverIndex != null && state.coverIndex! >= startIndex) {
-      // 封面在被移除的范围内，重置为第一个
-      newCoverIndex = remainingItems.isNotEmpty ? 0 : null;
-    }
-
-    state = state.copyWith(
-      carouselItems: remainingItems,
-      coverIndex: newCoverIndex,
-      clearCoverIndex: remainingItems.isEmpty,
-      isUploadingCarousel: false,
-    );
   }
 
   /// 添加附件（所有格式）
@@ -902,6 +1320,13 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         debugPrint(
           '[PostEditorNotifier] createAttachment 失败: ${response.message}',
         );
+        // 标记所有项目为失败，以便用户重试
+        for (final item in validItems) {
+          final itemIndex = state.attachmentItems.indexOf(item);
+          if (itemIndex != -1) {
+            _updateAttachmentItemFailed(itemIndex, item);
+          }
+        }
         state = state.copyWith(
           isUploadingAttachment: false,
           error: '添加附件失败: ${response.message}',
@@ -1032,7 +1457,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
     final item = state.attachmentItems[index];
 
-    if (!item.hasUploadError || item.source != AttachmentSourceType.local) {
+    if (!item.hasUploadError) {
       return;
     }
 
@@ -1045,6 +1470,17 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     state = state.copyWith(attachmentItems: newAttachmentItems);
 
     try {
+      // 优化：NAS 文件或已有 UUID 的本地文件，跳过上传
+      if (item.source == AttachmentSourceType.nas ||
+          (item.source == AttachmentSourceType.local &&
+              item.fileUuidName != null &&
+              item.fileUuidName!.isNotEmpty)) {
+        debugPrint('[PostEditorNotifier] 附件无需上传，直接跳过: ${item.fileName}');
+        _updateAttachmentItemCompleted(index, item);
+        await _tryCreateAttachmentForPendingAttachItems();
+        return;
+      }
+
       debugPrint('[PostEditorNotifier] 重试上传附件: ${item.fileName}');
 
       if (item.localFilePath == null || item.localFilePath!.isEmpty) {
@@ -1160,6 +1596,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     );
 
     try {
+      state = state.copyWith(isUploadingAttachment: true, clearError: true);
       final response = await _repository.createAttachment(
         username: currentUsername,
         attachments: attachmentInfos,
@@ -1170,7 +1607,14 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         debugPrint(
           '[PostEditorNotifier] createAttachment 失败: ${response.message}',
         );
-        state = state.copyWith(error: '创建附件失败: ${response.message}');
+        final start = state.attachmentIds.length;
+        for (int i = start; i < state.attachmentItems.length; i++) {
+          _updateAttachmentItemFailed(i, state.attachmentItems[i]);
+        }
+        state = state.copyWith(
+          isUploadingAttachment: false,
+          error: '创建附件失败: ${response.message}',
+        );
         return;
       }
 
@@ -1180,12 +1624,17 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         attachmentIds: newAttachmentIds,
         tempPostId: response.tempPostId,
         hasUnsavedChanges: true,
+        isUploadingAttachment: false,
       );
 
       debugPrint('  总 attachmentIds: $newAttachmentIds');
     } catch (e) {
       debugPrint('[PostEditorNotifier] createAttachment 异常: $e');
-      state = state.copyWith(error: '创建附件失败: $e');
+      final start = state.attachmentIds.length;
+      for (int i = start; i < state.attachmentItems.length; i++) {
+        _updateAttachmentItemFailed(i, state.attachmentItems[i]);
+      }
+      state = state.copyWith(isUploadingAttachment: false, error: '创建附件失败: $e');
     }
   }
 
@@ -1221,6 +1670,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   ///
   /// 从轮播图列表中移除指定索引的项
   void removeCarousel(int index) {
+    if (state.isUploadingCarousel) return;
     if (index < 0 || index >= state.carouselItems.length) return;
 
     final newCarouselItems = List<PostAttachment>.from(state.carouselItems);
@@ -1287,17 +1737,18 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
   /// 设置封面
   ///
-  /// 设置轮播图列表中指定索引的项为封面
-  void setCover(int index) {
-    if (index < 0 || index >= state.carouselItems.length) return;
-    state = state.copyWith(coverIndex: index, hasUnsavedChanges: true);
-  }
+  /// 设置轮播图列表中指定索引的项为封面 (旧)
+  // void setCover(int index) {
+  //   if (index < 0 || index >= state.carouselItems.length) return;
+  //   state = state.copyWith(coverIndex: index, hasUnsavedChanges: true);
+  // }
 
-  /// 设置封面并移动到第一位
+  /// 设置封面并移动到第一位(新)
   ///
   /// 将指定索引的轮播图设为封面，并将其移动到列表第一位
   /// 用于全屏查看器中的"设为封面"功能
   void setCoverAndMoveToFirst(int index) {
+    if (state.isUploadingCarousel) return;
     if (index < 0 || index >= state.carouselItems.length) return;
     if (index == 0) {
       // 已经是第一个，只需设置为封面
@@ -1404,6 +1855,59 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     state = state.copyWith(isSavingDraft: true, clearError: true);
 
     try {
+      var carouselItems = state.carouselItems
+          .map(
+            (e) => e.isUploading
+                ? e.copyWith(isUploading: false, hasUploadError: true)
+                : e,
+          )
+          .map((e) {
+            if (e.source == AttachmentSourceType.local &&
+                (e.fileUuidName == null || e.fileUuidName!.isEmpty)) {
+              return e.copyWith(isUploading: false, hasUploadError: true);
+            }
+            return e;
+          })
+          .toList();
+
+      var attachmentItems = state.attachmentItems
+          .map(
+            (e) => e.isUploading
+                ? e.copyWith(isUploading: false, hasUploadError: true)
+                : e,
+          )
+          .map((e) {
+            if (e.source == AttachmentSourceType.local &&
+                (e.fileUuidName == null || e.fileUuidName!.isEmpty)) {
+              return e.copyWith(isUploading: false, hasUploadError: true);
+            }
+            return e;
+          })
+          .toList();
+
+      var carouselIds = state.carouselIds;
+      var coverIndex = state.coverIndex;
+      if (coverIndex != null &&
+          coverIndex > 0 &&
+          coverIndex < carouselItems.length) {
+        final newCarouselItems = List<PostAttachment>.from(carouselItems);
+        final coverItem = newCarouselItems.removeAt(coverIndex);
+        newCarouselItems.insert(0, coverItem);
+        carouselItems = newCarouselItems;
+
+        final newCarouselIds = List<int>.from(carouselIds);
+        if (coverIndex < newCarouselIds.length) {
+          final id = newCarouselIds.removeAt(coverIndex);
+          newCarouselIds.insert(0, id);
+          carouselIds = newCarouselIds;
+        }
+        coverIndex = 0;
+      }
+
+      if (carouselItems.isEmpty) {
+        coverIndex = null;
+      }
+
       final savedId = await _draftRepository.saveDraft(
         draftId: _currentDraftId,
         title: state.title,
@@ -1412,16 +1916,24 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         visibleFriendIds: state.visibleFriendIds,
         location: state.location,
         points: state.points,
-        coverIndex: state.coverIndex,
+        coverIndex: coverIndex,
         tempPostId: state.tempPostId,
         attachmentIds: state.attachmentIds,
-        carouselIds: state.carouselIds,
-        carouselItems: state.carouselItems,
-        attachmentItems: state.attachmentItems,
+        carouselIds: carouselIds,
+        carouselItems: carouselItems,
+        attachmentItems: attachmentItems,
       );
 
       _currentDraftId = savedId;
-      state = state.copyWith(isSavingDraft: false, hasUnsavedChanges: false);
+      state = state.copyWith(
+        isSavingDraft: false,
+        hasUnsavedChanges: false,
+        carouselItems: carouselItems,
+        attachmentItems: attachmentItems,
+        carouselIds: carouselIds,
+        coverIndex: coverIndex,
+        clearCoverIndex: coverIndex == null,
+      );
       debugPrint('[PostEditorNotifier] 草稿保存成功: id=$savedId');
       return true;
     } catch (e) {
@@ -1449,28 +1961,80 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
       if (draft == null) return false;
 
+      // 归一化：如果草稿里记录了 coverIndex，但轮播顺序未置顶，
+      // 则在加载时把封面项移动到第 0 位，同时同步 carouselIds（如果存在）。
+      var carouselItems = draft.carouselItems;
+      var carouselIds = draft.carouselIds;
+      var coverIndex = draft.coverIndex;
+      var didNormalizeCover = false;
+      if (coverIndex != null &&
+          coverIndex > 0 &&
+          coverIndex < carouselItems.length) {
+        final newCarouselItems = List<PostAttachment>.from(carouselItems);
+        final coverItem = newCarouselItems.removeAt(coverIndex);
+        newCarouselItems.insert(0, coverItem);
+        carouselItems = newCarouselItems;
+
+        final newCarouselIds = List<int>.from(carouselIds);
+        if (coverIndex < newCarouselIds.length) {
+          final id = newCarouselIds.removeAt(coverIndex);
+          newCarouselIds.insert(0, id);
+          carouselIds = newCarouselIds;
+        }
+        coverIndex = 0;
+        didNormalizeCover = true;
+      }
+
+      carouselItems = carouselItems.map((e) {
+        if (e.source == AttachmentSourceType.local &&
+            (e.fileUuidName == null || e.fileUuidName!.isEmpty)) {
+          return e.copyWith(isUploading: false, hasUploadError: true);
+        }
+        return e.copyWith(isUploading: false);
+      }).toList();
+      final attachmentItems = draft.attachmentItems.map((e) {
+        if (e.source == AttachmentSourceType.local &&
+            (e.fileUuidName == null || e.fileUuidName!.isEmpty)) {
+          return e.copyWith(isUploading: false, hasUploadError: true);
+        }
+        return e.copyWith(isUploading: false);
+      }).toList();
+
       _currentDraftId = draft.id;
       state = state.copyWith(
         title: draft.title,
         content: draft.content,
-        carouselItems: draft.carouselItems,
-        attachmentItems: draft.attachmentItems,
-        coverIndex: draft.coverIndex,
+        carouselItems: carouselItems,
+        attachmentItems: attachmentItems,
+        coverIndex: coverIndex,
         visibility: draft.visibility,
         visibleFriendIds: draft.visibleFriendIds,
         location: draft.location,
         points: draft.points,
         tempPostId: draft.tempPostId,
         attachmentIds: draft.attachmentIds,
-        carouselIds: draft.carouselIds,
-        hasUnsavedChanges: false,
+        carouselIds: carouselIds,
+        hasUnsavedChanges: didNormalizeCover,
       );
+
+      Future.microtask(() async {
+        await _resumePendingDraftOperations();
+      });
 
       debugPrint('[PostEditorNotifier] 草稿加载成功: id=${draft.id}');
       return true;
     } catch (e) {
       debugPrint('[PostEditorNotifier] loadDraft error: $e');
       return false;
+    }
+  }
+
+  Future<void> _resumePendingDraftOperations() async {
+    if (state.carouselIds.length < state.carouselItems.length) {
+      await _tryCreateAttachmentForPendingItems();
+    }
+    if (state.attachmentIds.length < state.attachmentItems.length) {
+      await _tryCreateAttachmentForPendingAttachItems();
     }
   }
 
@@ -1513,7 +2077,40 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   Future<bool> publish() async {
     // 验证：必须有媒体和标题
     if (!state.canPublish) {
-      state = state.copyWith(error: '请添加媒体文件和标题');
+      if (state.title.trim().isEmpty) {
+        state = state.copyWith(error: '请输入标题');
+        return false;
+      }
+      if (state.carouselItems.isEmpty) {
+        state = state.copyWith(error: '请添加媒体文件');
+        return false;
+      }
+      if (state.carouselItems.any((e) => e.isUploading)) {
+        state = state.copyWith(error: '媒体处理中，请稍后');
+        return false;
+      }
+      if (state.carouselItems.any((e) => e.hasUploadError)) {
+        state = state.copyWith(error: '有媒体添加失败，请重试或删除');
+        return false;
+      }
+      if (state.carouselIds.length != state.carouselItems.length) {
+        state = state.copyWith(error: '媒体未准备完成，请稍后或点击失败项重试');
+        return false;
+      }
+      if (state.attachmentItems.any((e) => e.isUploading)) {
+        state = state.copyWith(error: '附件处理中，请稍后');
+        return false;
+      }
+      if (state.attachmentItems.any((e) => e.hasUploadError)) {
+        state = state.copyWith(error: '有附件添加失败，请重试或删除');
+        return false;
+      }
+      if (state.attachmentItems.isNotEmpty &&
+          state.attachmentIds.length != state.attachmentItems.length) {
+        state = state.copyWith(error: '附件未准备完成，请稍后或点击失败项重试');
+        return false;
+      }
+      state = state.copyWith(error: '暂不可发布');
       return false;
     }
 
@@ -1606,34 +2203,36 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
     }
   }
 
-  /// 处理内容中的话题标签
+  /// 处理话题标签
   ///
-  /// 解析 #xxx 格式的标签，获取或创建对应的标签ID
+  /// 解析正文中的 #xxx 格式标签，获取或创建标签ID
   Future<List<int>> _processContentTags() async {
     final tagIds = <int>[];
+    final processedNames = <String>{};
 
-    // 使用正则匹配 #xxx 格式的标签
-    final tagRegex = RegExp(r'#(\S+)');
-    final matches = tagRegex.allMatches(state.content);
-
-    if (matches.isEmpty) return tagIds;
+    // 从正文中解析标签
+    final contentTags = state.contentTags;
+    if (contentTags.isEmpty) {
+      return tagIds;
+    }
 
     // 获取现有标签列表
     final existingTags = await _repository.listTags();
     final tagMap = {for (var tag in existingTags) tag.tagName: tag.id};
 
-    for (final match in matches) {
-      final tagName = match.group(1);
-      if (tagName == null || tagName.isEmpty) continue;
+    for (final tagName in contentTags) {
+      if (processedNames.contains(tagName)) continue;
 
       // 检查标签是否已存在
       if (tagMap.containsKey(tagName)) {
         tagIds.add(tagMap[tagName]!);
+        processedNames.add(tagName);
       } else {
         // 创建新标签
         final newTagId = await _repository.createTag(tagName: tagName);
         if (newTagId != null) {
           tagIds.add(newTagId);
+          processedNames.add(tagName);
           tagMap[tagName] = newTagId;
         }
       }

@@ -7,6 +7,7 @@ import '../../../core/services/nas/nas_bridge.dart';
 import '../data/repositories/community_repository.dart';
 import '../models/comment.dart';
 import '../models/post.dart';
+import '../models/post_attachment.dart';
 import 'community_provider.dart';
 import 'post_detail_state.dart';
 
@@ -39,15 +40,72 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
     return const PostDetailState();
   }
 
+  /// 判断封面路径是否与轮播图附件匹配
+  ///
+  /// 优先使用完整路径匹配，其次尝试 fileUuidName 与 fileName 的兜底匹配
+  bool _isCoverMatch(String coverImage, PostAttachment attachment) {
+    if (coverImage == attachment.fullPath) {
+      return true;
+    }
+    final uuidName = attachment.fileUuidName;
+    if (uuidName != null && uuidName.isNotEmpty) {
+      if (coverImage.contains(uuidName)) {
+        return true;
+      }
+    }
+    if (attachment.fileName.isNotEmpty) {
+      if (coverImage.endsWith('/${attachment.fileName}')) {
+        return true;
+      }
+      if (coverImage == attachment.fileName) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 根据封面图路径将对应的轮播项移动到第一张
+  ///
+  /// 只重排轮播图（carousel）附件，其他附件顺序保持不变
+  List<PostAttachment> _reorderAttachmentsByCover(
+    List<PostAttachment> attachments,
+    Post post,
+  ) {
+    final coverImage = post.coverImage;
+    if (coverImage.isEmpty) {
+      return attachments;
+    }
+    final carousels = attachments
+        .where((a) => a.usage == AttachmentUsageType.carousel)
+        .toList();
+    if (carousels.isEmpty) {
+      return attachments;
+    }
+    final index = carousels.indexWhere((a) => _isCoverMatch(coverImage, a));
+    if (index <= 0) {
+      return attachments;
+    }
+    final cover = carousels.removeAt(index);
+    carousels.insert(0, cover);
+    final others = attachments
+        .where((a) => a.usage != AttachmentUsageType.carousel)
+        .toList();
+    return [...carousels, ...others];
+  }
+
   /// 设置帖子并加载附件和评论
   ///
   /// 直接使用传入的 Post 对象，只额外加载附件和评论
   /// 避免重复请求帖子列表接口
   Future<void> setPost(Post post) async {
-    if (_currentPostId == post.id && state.hasPost) {
-      return; // 已经加载过该帖子
-    }
+    final samePost = _currentPostId == post.id && state.post?.id == post.id;
     _currentPostId = post.id;
+    if (samePost) {
+      if (state.currentMediaIndex != 0) {
+        state = state.copyWith(currentMediaIndex: 0);
+      }
+      return;
+    }
 
     // 使用 LRU 缓存获取附件（会更新访问顺序）
     final cachedAttachments = _attachmentsCache.get(post.id);
@@ -100,9 +158,13 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
         postId: _currentPostId!,
       );
 
+      final reordered = state.post != null
+          ? _reorderAttachmentsByCover(attachments, state.post!)
+          : attachments;
+
       // 使用 LRU 缓存存储附件（自动处理淘汰）
-      _attachmentsCache.put(_currentPostId!, attachments);
-      state = state.copyWith(attachments: attachments, isLoading: false);
+      _attachmentsCache.put(_currentPostId!, reordered);
+      state = state.copyWith(attachments: reordered, isLoading: false);
 
       // 加载评论
       await loadComments();
@@ -135,10 +197,11 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
         final attachments = await _repository.getPostAttachments(
           postId: _currentPostId!,
         );
+        final reordered = _reorderAttachmentsByCover(attachments, post);
 
         state = state.copyWith(
           post: post,
-          attachments: attachments,
+          attachments: reordered,
           isLoading: false,
           likeCount: post.likes,
           downloadCount: post.views, // 使用 views 作为下载数的近似值
@@ -551,7 +614,16 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
   /// 设置当前媒体索引
   void setCurrentMediaIndex(int index) {
     if (index >= 0 && index < state.attachments.length) {
+      debugPrint(
+        '[PostDetailNotifier] setCurrentMediaIndex: old=${state.currentMediaIndex} new=$index attachments=${state.attachments.length}',
+      );
       state = state.copyWith(currentMediaIndex: index);
+    }
+  }
+
+  void resetCurrentMediaIndex() {
+    if (state.currentMediaIndex != 0) {
+      state = state.copyWith(currentMediaIndex: 0);
     }
   }
 

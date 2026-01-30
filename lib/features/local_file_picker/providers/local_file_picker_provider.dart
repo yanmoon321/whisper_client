@@ -25,8 +25,9 @@ class LocalFilePickerState {
   /// 文件列表
   final List<LocalFile> files;
 
-  /// 选中的文件路径集合
-  final Set<String> selectedPaths;
+  /// 选中的文件 Map（路径 -> LocalFile）
+  /// 支持跨目录选择，切换目录时不会丢失已选中的文件
+  final Map<String, LocalFile> selectedFiles;
 
   /// 是否正在加载
   final bool isLoading;
@@ -41,17 +42,20 @@ class LocalFilePickerState {
     this.currentPath = '',
     this.currentName = '',
     this.files = const [],
-    this.selectedPaths = const {},
+    this.selectedFiles = const {},
     this.isLoading = false,
     this.error,
     this.navigationStack = const [],
   });
 
+  /// 选中的文件路径集合（兼容旧代码）
+  Set<String> get selectedPaths => selectedFiles.keys.toSet();
+
   LocalFilePickerState copyWith({
     String? currentPath,
     String? currentName,
     List<LocalFile>? files,
-    Set<String>? selectedPaths,
+    Map<String, LocalFile>? selectedFiles,
     bool? isLoading,
     String? error,
     List<String>? navigationStack,
@@ -60,7 +64,7 @@ class LocalFilePickerState {
       currentPath: currentPath ?? this.currentPath,
       currentName: currentName ?? this.currentName,
       files: files ?? this.files,
-      selectedPaths: selectedPaths ?? this.selectedPaths,
+      selectedFiles: selectedFiles ?? this.selectedFiles,
       isLoading: isLoading ?? this.isLoading,
       error: error,
       navigationStack: navigationStack ?? this.navigationStack,
@@ -74,18 +78,10 @@ class LocalFilePickerState {
   bool get canGoBack => navigationStack.isNotEmpty;
 
   /// 选中的文件数量（不含文件夹）
-  int get selectedFileCount {
-    return files
-        .where((f) => !f.isDirectory && selectedPaths.contains(f.path))
-        .length;
-  }
+  int get selectedFileCount => selectedFiles.length;
 
-  /// 获取选中的文件列表
-  List<LocalFile> get selectedFiles {
-    return files
-        .where((f) => !f.isDirectory && selectedPaths.contains(f.path))
-        .toList();
-  }
+  /// 获取选中的文件列表（跨目录）
+  List<LocalFile> get selectedFilesList => selectedFiles.values.toList();
 }
 
 /// 本地文件选择器状态管理器
@@ -185,7 +181,7 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
       currentPath: '',
       currentName: '',
       files: [],
-      selectedPaths: {},
+      selectedFiles: {},
       navigationStack: [],
     );
   }
@@ -200,35 +196,43 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
 
     if (file.isDirectory) return;
 
-    final newSelected = Set<String>.from(state.selectedPaths);
-    if (newSelected.contains(path)) {
+    final newSelected = Map<String, LocalFile>.from(state.selectedFiles);
+    if (newSelected.containsKey(path)) {
       newSelected.remove(path);
     } else {
-      newSelected.add(path);
+      newSelected[path] = file;
     }
 
-    state = state.copyWith(selectedPaths: newSelected);
+    state = state.copyWith(selectedFiles: newSelected);
     debugPrint('[LocalFilePicker] 选择: $path, 已选: ${newSelected.length}');
   }
 
   /// 全选当前目录的文件
   void selectAll({int? maxAdditional}) {
-    final allFilePaths = state.files
-        .where((f) => !f.isDirectory)
-        .map((f) => f.path)
-        .toSet();
+    final allFiles = state.files.where((f) => !f.isDirectory).toList();
+    final allFilePaths = allFiles.map((f) => f.path).toSet();
 
     final allSelected = allFilePaths.every(
       (path) => state.selectedPaths.contains(path),
     );
 
     if (allSelected) {
-      state = state.copyWith(selectedPaths: {});
+      // 取消选择当前目录的所有文件
+      final newSelected = Map<String, LocalFile>.from(state.selectedFiles);
+      for (final path in allFilePaths) {
+        newSelected.remove(path);
+      }
+      state = state.copyWith(selectedFiles: newSelected);
       return;
     }
 
     if (maxAdditional == null) {
-      state = state.copyWith(selectedPaths: allFilePaths);
+      // 选择当前目录的所有文件
+      final newSelected = Map<String, LocalFile>.from(state.selectedFiles);
+      for (final file in allFiles) {
+        newSelected[file.path] = file;
+      }
+      state = state.copyWith(selectedFiles: newSelected);
       return;
     }
 
@@ -236,9 +240,9 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
       return;
     }
 
-    final currentSelected = Set<String>.from(state.selectedPaths);
-    final unselected = allFilePaths
-        .where((path) => !currentSelected.contains(path))
+    final newSelected = Map<String, LocalFile>.from(state.selectedFiles);
+    final unselected = allFiles
+        .where((f) => !newSelected.containsKey(f.path))
         .toList();
     if (unselected.isEmpty) {
       return;
@@ -247,15 +251,16 @@ class LocalFilePickerNotifier extends Notifier<LocalFilePickerState> {
     final allowedCount = maxAdditional < unselected.length
         ? maxAdditional
         : unselected.length;
-    final toSelect = unselected.take(allowedCount);
-    currentSelected.addAll(toSelect);
+    for (final file in unselected.take(allowedCount)) {
+      newSelected[file.path] = file;
+    }
 
-    state = state.copyWith(selectedPaths: currentSelected);
+    state = state.copyWith(selectedFiles: newSelected);
   }
 
   /// 清空选择
   void clearSelection() {
-    state = state.copyWith(selectedPaths: {});
+    state = state.copyWith(selectedFiles: {});
   }
 
   /// 重置状态

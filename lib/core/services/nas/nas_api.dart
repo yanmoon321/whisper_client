@@ -185,6 +185,35 @@ class Api {
     );
   }
 
+  Future<Response> updateUserProfile({
+    required String username,
+    required String avatarPath,
+    required String nickname,
+    required String intro,
+    String? host,
+  }) {
+    return post(
+      '/users/updateUserProfile',
+      host: host,
+      data: {
+        'username': username,
+        'avatar_path': avatarPath,
+        'nickname': nickname,
+        'intro': intro,
+      },
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
+  Future<Response> getUserProfile({required String username, String? host}) {
+    return post(
+      '/users/getUserProfile',
+      host: host,
+      data: {'username': username},
+      headers: {'Content-Type': 'application/json'},
+    );
+  }
+
   /// 创建文件夹（新接口）
   ///
   /// POST `/dirCreate`

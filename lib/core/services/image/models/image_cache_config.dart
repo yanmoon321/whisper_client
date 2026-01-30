@@ -36,9 +36,9 @@ class ImageCacheConfig {
   static const int cacheVersion = 2;
 
   const ImageCacheConfig({
-    this.maxMemoryBytes = 64 * 1024 * 1024, // 64MB
+    this.maxMemoryBytes = 96 * 1024 * 1024, // 64MB
     this.maxMemoryEntries = 500,
-    this.maxDiskBytes = 500 * 1024 * 1024, // 500MB
+    this.maxDiskBytes = 600 * 1024 * 1024, // 500MB
     this.thumbnailTtl = const Duration(days: 30),
     this.originalTtl = const Duration(days: 7),
     this.prefetchConcurrency = 3,

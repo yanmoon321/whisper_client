@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import '../../../core/services/nas/nas_api.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/providers/connection_provider.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../../../core/widgets/common/imagetext_column.dart';
 import '../../../core/theme/app_colors.dart'; // 导入自定义颜色文件
@@ -320,6 +320,7 @@ class _DeviceFindPageState extends State<DeviceFindPage>
                             return _DeviceCard(
                               device: dev,
                               onEnter: () async {
+                                final nav = Navigator.of(context);
                                 // 显示加载中
                                 showDialog(
                                   context: context,
@@ -330,36 +331,30 @@ class _DeviceFindPageState extends State<DeviceFindPage>
                                 );
 
                                 try {
-                                  final baseUrl =
-                                      'http://${dev.ip}:${dev.port}';
-                                  debugPrint('Checking superuser at $baseUrl');
-
-                                  final dio = Dio(
-                                    BaseOptions(
-                                      baseUrl: baseUrl,
-                                      connectTimeout: const Duration(
-                                        seconds: 3,
-                                      ),
-                                      receiveTimeout: const Duration(
-                                        seconds: 3,
-                                      ),
-                                    ),
+                                  final container = ProviderScope.containerOf(
+                                    context,
+                                    listen: false,
                                   );
-                                  final api = Api(dio);
-
-                                  final response = await api.checkSuper();
+                                  final connNotifier = container.read(
+                                    connectionProvider.notifier,
+                                  );
+                                  await connNotifier.setLanConnection(
+                                    dev.ip,
+                                    dev.port,
+                                  );
+                                  final response = await connNotifier.api
+                                      .checkSuper(skipConnectionCheck: true);
                                   debugPrint(
                                     'CheckSuper response: ${response.data}',
                                   );
 
                                   // 关闭加载框
-                                  if (mounted && Navigator.canPop(context)) {
-                                    Navigator.pop(context);
-                                  }
+                                  if (!mounted || !context.mounted) return;
+                                  if (nav.canPop()) nav.pop();
 
-                                  if (!mounted) return;
-
-                                  final data = api.jsonOrNull<Map>(response);
+                                  final data = connNotifier.api.jsonOrNull<Map>(
+                                    response,
+                                  );
                                   int? superuser;
                                   if (data != null) {
                                     superuser = data['superuser'];
@@ -367,14 +362,10 @@ class _DeviceFindPageState extends State<DeviceFindPage>
 
                                   if (superuser == 1) {
                                     // 已有超管 -> 返回 IP/Port 给登录页
-                                    Navigator.pop(context, {
-                                      'ip': dev.ip,
-                                      'port': dev.port,
-                                    });
+                                    nav.pop({'ip': dev.ip, 'port': dev.port});
                                   } else {
                                     // 没有超管 -> 跳转注册页
-                                    Navigator.push(
-                                      context,
+                                    nav.push(
                                       MaterialPageRoute(
                                         builder: (context) => RegisterPage(
                                           targetIp: dev.ip,
@@ -387,15 +378,12 @@ class _DeviceFindPageState extends State<DeviceFindPage>
                                 } catch (e) {
                                   debugPrint('CheckSuper error: $e');
                                   // 关闭加载框
-                                  if (mounted && Navigator.canPop(context)) {
-                                    Navigator.pop(context);
-                                  }
-                                  if (mounted) {
-                                    AppToast.error(
-                                      '连接设备失败: $e',
-                                      context: context,
-                                    );
-                                  }
+                                  if (!mounted || !context.mounted) return;
+                                  if (nav.canPop()) nav.pop();
+                                  AppToast.error(
+                                    '连接设备失败: $e',
+                                    context: context,
+                                  );
                                 }
                               },
                             );
@@ -506,7 +494,7 @@ class _DeviceCard extends StatelessWidget {
   final FoundDevice device;
   final VoidCallback onEnter;
 
-  const _DeviceCard({super.key, required this.device, required this.onEnter});
+  const _DeviceCard({required this.device, required this.onEnter});
 
   @override
   Widget build(BuildContext context) {

@@ -10,6 +10,7 @@ import 'package:nsd/nsd.dart' as nsd_service;
 import '../../services/nas/nas_api.dart';
 import 'connection_strategy.dart';
 import 'network_context.dart';
+import 'path_metrics.dart';
 
 /// LAN 连接策略
 /// 通过缓存 IP 或 mDNS 发现连接到 NAS
@@ -50,13 +51,8 @@ class LanStrategy implements ConnectionStrategy {
 
   @override
   bool canUse(NetworkContext context) {
-    // [临时测试] 禁用 LAN 策略，强制使用 Relay
-    // TODO: 测试完成后恢复原逻辑
-    return false;
-
-    // 只有在 WiFi 环境下才使用 LAN 策略
-    // 移动网络或无网络时不使用
-    // return context.isWifi && !context.isMobile;
+    // return false;
+    return context.isWifi && !context.isMobile;
   }
 
   @override
@@ -100,12 +96,15 @@ class LanStrategy implements ConnectionStrategy {
     }
 
     try {
+      final sw = Stopwatch()..start();
       final uri = Uri.parse(_currentBaseUrl!);
 
       // 1. 先做 TCP ping 快速检查
       final tcpOk = await _ping(uri.host, uri.port);
       if (!tcpOk) {
         debugPrint('[LanStrategy] TCP ping 失败');
+        sw.stop();
+        pathMetrics.recordVerifyMs('direct_lan', sw.elapsedMilliseconds);
         return false;
       }
 
@@ -132,19 +131,26 @@ class LanStrategy implements ConnectionStrategy {
               resp.statusCode! >= 200 &&
               resp.statusCode! < 500) {
             debugPrint('[LanStrategy] 验证成功');
+            sw.stop();
+            pathMetrics.recordVerifyMs('direct_lan', sw.elapsedMilliseconds);
             return true;
           }
 
           debugPrint('[LanStrategy] HTTP 验证失败，状态码: ${resp.statusCode}');
+          sw.stop();
+          pathMetrics.recordVerifyMs('direct_lan', sw.elapsedMilliseconds);
           return false;
         } catch (e) {
           debugPrint('[LanStrategy] HTTP 验证异常: $e');
+          sw.stop();
+          pathMetrics.recordVerifyMs('direct_lan', sw.elapsedMilliseconds);
           return false;
         }
       }
 
       // 没有 API 客户端时，仅依赖 TCP ping 结果
       debugPrint('[LanStrategy] 没有 API 实例，仅依赖 TCP ping 结果');
+      pathMetrics.recordVerifyMs('direct_lan', 0);
       return true;
     } catch (e) {
       debugPrint('[LanStrategy] 验证失败: $e');

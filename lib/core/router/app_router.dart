@@ -24,6 +24,7 @@ import '../../features/usercenter/pages/storage_management_page.dart';
 import '../../features/community/pages/user_profile_page.dart';
 import '../../features/community/pages/post_detail_page.dart';
 import '../../features/community/pages/post_editor_page.dart';
+import '../../features/community/pages/edit_profile_page.dart';
 import '../../features/community/models/post.dart';
 
 /// 全局 Navigator Key（用于 Toast 等全局 Overlay）
@@ -37,7 +38,10 @@ Page<T> _buildCupertinoPage<T>({required LocalKey key, required Widget child}) {
 
 // 路由 Provider
 final routerProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
+  final isInitialized = ref.watch(
+    authProvider.select((s) => s.isInitialized),
+  );
+  final authStatus = ref.watch(authProvider.select((s) => s.status));
 
   return GoRouter(
     navigatorKey: rootNavigatorKey,
@@ -45,11 +49,11 @@ final routerProvider = Provider<GoRouter>((ref) {
     debugLogDiagnostics: true,
     redirect: (context, state) {
       // 0. 如果未初始化完成，强制留在 Welcome 页 (或 Splash 页)
-      if (!authState.isInitialized) {
+      if (!isInitialized) {
         return '/welcome';
       }
 
-      final isLoggedIn = authState.status == AuthStatus.authenticated;
+      final isLoggedIn = authStatus == AuthStatus.authenticated;
       final isLoggingIn = state.uri.toString() == '/login';
       final isWelcome = state.uri.toString() == '/welcome';
       final isDeviceFind = state.uri.toString() == '/device_find';
@@ -241,6 +245,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (context, state) => _buildCupertinoPage(
           key: state.pageKey,
           child: const PostEditorPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/edit_profile',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const EditProfilePage(),
         ),
       ),
     ],

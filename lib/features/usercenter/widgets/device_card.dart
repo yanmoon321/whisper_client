@@ -39,6 +39,9 @@ class DeviceCard extends ConsumerWidget {
     // 监听连接状态
     final connectionState = ref.watch(connectionProvider);
     final status = connectionState.status;
+    final hasRelayBackup =
+        (connectionState.availablePathMask & 4) != 0 &&
+        connectionState.primaryPath != 'relay';
 
     // 根据连接状态获取显示信息
     final displayInfo = getConnectionDisplayInfo(status, appColors);
@@ -101,6 +104,18 @@ class DeviceCard extends ConsumerWidget {
                             appColors?.primaryBlue ?? const Color(0xFF317EF9),
                       ),
                     ),
+                    // if (hasRelayBackup) ...[
+                    //   SizedBox(width: 12.w),
+                    //   Text(
+                    //     '备用：中继',
+                    //     style: TextStyle(
+                    //       fontSize: 24.sp,
+                    //       color:
+                    //           appColors?.explainTextColor ??
+                    //           const Color(0xFF6C737E),
+                    //     ),
+                    //   ),
+                    // ],
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: status == ConnectionStatus.connectedLan

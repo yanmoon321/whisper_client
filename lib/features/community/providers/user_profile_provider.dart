@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/nas/nas_bridge.dart';
 import '../data/repositories/community_repository.dart';
+import '../services/user_profile_cache_service.dart';
 import 'community_provider.dart';
 import 'user_profile_state.dart';
 
@@ -31,40 +32,204 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
   }
 
   /// 设置当前用户ID并加载数据
-  Future<void> setUserId(String userId) async {
-    if (_currentUserId == userId && state.hasProfile) {
-      return; // 已经加载过该用户
+  ///
+  /// 加载策略：
+  /// 1. 如果是同一用户且内存中已有数据，跳过加载
+  /// 2. 如果本地有缓存，先显示缓存数据（避免骨架屏），再后台静默刷新
+  /// 3. 如果无缓存，从网络加载并缓存
+  ///
+  /// [forceReload] 强制从网络刷新（下拉刷新时使用）
+  Future<void> setUserId(String userId, {bool forceReload = false}) async {
+    if (kDebugMode) {
+      debugPrint(
+        '[UserProfileNotifier] setUserId: old=$_currentUserId, new=$userId, '
+        'hasProfile=${state.hasProfile}, forceReload=$forceReload',
+      );
     }
-    _currentUserId = userId;
-    // 重置状态
-    state = const UserProfileState();
-    await loadProfile();
+
+    // 如果是同一个用户且已有数据，跳过加载
+    if (!forceReload && _currentUserId == userId && state.hasProfile) {
+      if (kDebugMode) {
+        debugPrint('[UserProfileNotifier] setUserId: 同一用户且已有数据，跳过加载');
+      }
+      return;
+    }
+
+    // 用户ID变化时重置状态
+    if (_currentUserId != userId) {
+      _currentUserId = userId;
+      state = const UserProfileState();
+    }
+
+    // 尝试从缓存加载（避免骨架屏）
+    final cached = await UserProfileCacheService.get(userId);
+    if (cached != null && !forceReload) {
+      if (kDebugMode) {
+        debugPrint('[UserProfileNotifier] 使用缓存数据: ${cached.nickname}');
+      }
+      // 先用缓存数据填充 UI
+      state = state.copyWith(
+        profile: UserProfile(
+          username: cached.username,
+          nickname: cached.nickname,
+          avatar: cached.avatar,
+          bio: cached.bio,
+          peerId: cached.peerId,
+          postsCount: 0, // 帖子数量需要从网络获取
+        ),
+      );
+      // 后台静默刷新（不显示 loading）
+      _loadProfileSilently();
+    } else {
+      // 无缓存，正常加载（显示骨架屏）
+      await loadProfile();
+    }
   }
 
   /// 获取当前用户ID
   String? get currentUserId => _currentUserId;
 
+  void applyLocalProfileUpdate({
+    String? nickname,
+    String? avatarPath,
+    String? intro,
+  }) {
+    final existing = state.profile;
+    if (existing == null) return;
+
+    final updatedProfile = existing.copyWith(
+      nickname: (nickname == null || nickname.isEmpty)
+          ? existing.nickname
+          : nickname,
+      avatar: avatarPath ?? existing.avatar,
+      bio: intro ?? existing.bio,
+    );
+
+    state = state.copyWith(profile: updatedProfile);
+
+    // 同步更新缓存
+    if (_currentUserId != null) {
+      UserProfileCacheService.save(
+        username: _currentUserId!,
+        nickname: updatedProfile.nickname,
+        avatar: updatedProfile.avatar,
+        bio: updatedProfile.bio,
+        peerId: updatedProfile.peerId,
+      );
+    }
+  }
+
+  /// 后台静默刷新（不显示 loading 状态）
+  ///
+  /// 用于有缓存时的后台更新
+  Future<void> _loadProfileSilently() async {
+    if (_currentUserId == null) return;
+
+    if (kDebugMode) {
+      debugPrint('[UserProfileNotifier] 静默刷新: $_currentUserId');
+    }
+
+    try {
+      final authState = ref.read(authProvider);
+      var userPeerId = authState.userPeerId ?? NasBridge.appPeerId;
+
+      // 获取用户资料
+      final profileResponse = await _repository.getUserProfile(
+        username: _currentUserId!,
+      );
+
+      if (profileResponse.success) {
+        final profile = UserProfile(
+          username: _currentUserId!,
+          nickname: profileResponse.nickname,
+          avatar: profileResponse.avatarPath,
+          bio: profileResponse.intro,
+          postsCount: state.profile?.postsCount ?? 0,
+          peerId: profileResponse.userPeerId ?? userPeerId,
+        );
+        state = state.copyWith(profile: profile);
+        userPeerId = profileResponse.userPeerId ?? userPeerId;
+
+        // 更新缓存
+        await UserProfileCacheService.save(
+          username: _currentUserId!,
+          nickname: profile.nickname,
+          avatar: profile.avatar,
+          bio: profile.bio,
+          peerId: profile.peerId,
+        );
+      }
+
+      // 加载帖子（静默模式下也需要加载帖子列表）
+      await _loadPostsInternal(
+        state.currentTab,
+        updateProfile: true,
+        userPeerId: userPeerId,
+      );
+    } catch (e) {
+      debugPrint('[UserProfileNotifier] 静默刷新失败: $e');
+      // 静默刷新失败不显示错误，继续使用缓存数据
+    }
+  }
+
   /// 加载用户资料
   /// 满足需求 10.1
   Future<void> loadProfile() async {
-    if (_currentUserId == null || state.isLoading) return;
+    if (_currentUserId == null || state.isLoading) {
+      if (kDebugMode) {
+        debugPrint(
+          '[UserProfileNotifier] loadProfile skipped: '
+          'userId=$_currentUserId, isLoading=${state.isLoading}',
+        );
+      }
+      return;
+    }
 
+    if (kDebugMode) {
+      debugPrint(
+        '[UserProfileNotifier] loadProfile start: userId=$_currentUserId',
+      );
+    }
     state = state.copyWith(isLoading: true, clearError: true);
 
     try {
-      // 获取用户 PeerID：优先从 AuthProvider 获取，否则从 NasBridge 获取本机 PeerID
       final authState = ref.read(authProvider);
-      final userPeerId = authState.userPeerId ?? NasBridge.appPeerId;
+      var userPeerId = authState.userPeerId ?? NasBridge.appPeerId;
 
-      debugPrint(
-        '[UserProfileNotifier] userPeerId from auth: ${authState.userPeerId}',
-      );
-      debugPrint(
-        '[UserProfileNotifier] appPeerId from NasBridge: ${NasBridge.appPeerId}',
-      );
-      debugPrint('[UserProfileNotifier] final userPeerId: $userPeerId');
+      try {
+        final profileResponse = await _repository.getUserProfile(
+          username: _currentUserId!,
+        );
+        if (profileResponse.success) {
+          final profile = UserProfile(
+            username: _currentUserId!,
+            nickname: profileResponse.nickname,
+            avatar: profileResponse.avatarPath,
+            bio: profileResponse.intro,
+            postsCount: state.profile?.postsCount ?? 0,
+            peerId: profileResponse.userPeerId ?? userPeerId,
+          );
+          state = state.copyWith(profile: profile);
+          userPeerId = profileResponse.userPeerId ?? userPeerId;
 
-      // 直接加载帖子列表，从返回结果中获取帖子总数
+          // 更新缓存
+          await UserProfileCacheService.save(
+            username: _currentUserId!,
+            nickname: profile.nickname,
+            avatar: profile.avatar,
+            bio: profile.bio,
+            peerId: profile.peerId,
+          );
+        } else {
+          debugPrint(
+            '[UserProfileNotifier] getUserProfile failed: '
+            '${profileResponse.message}',
+          );
+        }
+      } catch (e) {
+        debugPrint('[UserProfileNotifier] getUserProfile error: $e');
+      }
+
       await _loadPostsInternal(
         state.currentTab,
         updateProfile: true,
@@ -123,14 +288,19 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
           totalPosts: 0,
         );
 
-        // 如果需要更新用户资料，创建一个空的 profile
         if (updateProfile) {
+          final existing = state.profile;
           state = state.copyWith(
             profile: UserProfile(
-              id: _currentUserId!,
-              username: _currentUserId!,
+              username: existing?.username ?? _currentUserId!,
+              nickname: existing?.nickname,
+              avatar: existing?.avatar,
+              bio: existing?.bio,
+              tags: existing?.tags ?? const [],
+              followersCount: existing?.followersCount ?? 0,
+              followingCount: existing?.followingCount ?? 0,
               postsCount: 0,
-              peerId: userPeerId,
+              peerId: userPeerId ?? existing?.peerId,
             ),
           );
         }
@@ -153,14 +323,19 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
           totalPosts: response.total,
         );
 
-        // 如果需要更新用户资料，从帖子响应中获取总数
         if (updateProfile) {
+          final existing = state.profile;
           state = state.copyWith(
             profile: UserProfile(
-              id: _currentUserId!,
-              username: _currentUserId!,
+              username: existing?.username ?? _currentUserId!,
+              nickname: existing?.nickname,
+              avatar: existing?.avatar,
+              bio: existing?.bio,
+              tags: existing?.tags ?? const [],
+              followersCount: existing?.followersCount ?? 0,
+              followingCount: existing?.followingCount ?? 0,
               postsCount: response.total,
-              peerId: userPeerId,
+              peerId: userPeerId ?? existing?.peerId,
             ),
           );
         }
@@ -240,15 +415,30 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
 
   /// 切换标签页
   void switchTab(ProfileTab tab) {
-    if (state.currentTab != tab) {
+    if (state.currentTab == tab) return;
+
+    if (tab == ProfileTab.published) {
+      if (state.posts.isNotEmpty) {
+        state = state.copyWith(currentTab: tab, clearError: true);
+        return;
+      }
       loadPosts(tab);
+      return;
     }
+
+    state = state.copyWith(currentTab: tab, clearError: true);
   }
 
-  /// 刷新数据
+  /// 刷新帖子列表（下拉刷新）
+  ///
+  /// 只刷新帖子，不重新加载头部资料
   Future<void> refresh() async {
     state = state.copyWith(currentPage: 1, hasMorePosts: true);
-    await loadProfile();
+    await _loadPostsInternal(
+      state.currentTab,
+      updateProfile: false,
+      userPeerId: null,
+    );
   }
 
   /// 清除错误
@@ -260,5 +450,32 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
   void reset() {
     _currentUserId = null;
     state = const UserProfileState();
+  }
+
+  /// 从列表中移除帖子（删除成功后调用）
+  ///
+  /// [postId] 要移除的帖子 ID
+  void removePost(String postId) {
+    final newPosts = state.posts.where((post) => post.id != postId).toList();
+
+    // 更新帖子列表和总数
+    state = state.copyWith(
+      posts: newPosts,
+      totalPosts: state.totalPosts > 0 ? state.totalPosts - 1 : 0,
+    );
+
+    // 同时更新 profile 中的帖子数量
+    final profile = state.profile;
+    if (profile != null) {
+      state = state.copyWith(
+        profile: profile.copyWith(
+          postsCount: profile.postsCount > 0 ? profile.postsCount - 1 : 0,
+        ),
+      );
+    }
+
+    debugPrint(
+      '[UserProfileNotifier] removePost: $postId, 剩余 ${newPosts.length} 条',
+    );
   }
 }

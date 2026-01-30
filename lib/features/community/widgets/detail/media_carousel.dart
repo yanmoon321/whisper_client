@@ -1,20 +1,21 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../../core/providers/connection_provider.dart';
 import '../../../../core/services/image/image_cache_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/nas_path_utils.dart';
 import '../../../../core/widgets/common/nas_cached_image.dart';
 import '../../models/post_attachment.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 媒体轮播组件
 /// 支持图片/视频/文档滑动展示
 /// 实现懒加载策略：只加载当前显示的图片，不一次性加载所有附件
 /// 实现相邻图片预取：滑动时预取下一张图片
 /// 满足需求 13.1, 13.2, 13.3, 13.4, 13.5, 13.6, 13.7, 17.1, 17.2
-class MediaCarousel extends ConsumerStatefulWidget {
+class MediaCarousel extends HookConsumerWidget {
   /// 媒体附件列表
   final List<PostAttachment> items;
 
@@ -33,6 +34,9 @@ class MediaCarousel extends ConsumerStatefulWidget {
   /// 存储空间 UUID（用于图片下载路径，如果附件中没有则使用此值）
   final String? storageUuid;
 
+  /// 是否显示内部指示器（设为 false 可在外部自定义指示器位置）
+  final bool showIndicator;
+
   const MediaCarousel({
     super.key,
     required this.items,
@@ -41,157 +45,264 @@ class MediaCarousel extends ConsumerStatefulWidget {
     this.onIndexChanged,
     this.onItemTap,
     this.storageUuid,
+    this.showIndicator = true,
   });
 
-  @override
-  ConsumerState<MediaCarousel> createState() => _MediaCarouselState();
-}
-
-class _MediaCarouselState extends ConsumerState<MediaCarousel> {
-  late PageController _pageController;
-  late int _currentIndex;
-
-  /// 已加载的图片索引集合（懒加载策略）
-  /// 只有在这个集合中的索引才会真正加载图片
-  /// Requirements: 17.1
-  final Set<int> _loadedIndices = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _currentIndex = widget.currentIndex;
-    _pageController = PageController(initialPage: _currentIndex);
-
-    // 初始化时只加载当前图片
-    // Requirements: 17.1
-    _loadedIndices.add(_currentIndex);
-
-    // 预取相邻图片
-    _prefetchAdjacentImages(_currentIndex);
-  }
-
-  @override
-  void didUpdateWidget(MediaCarousel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.currentIndex != oldWidget.currentIndex) {
-      _currentIndex = widget.currentIndex;
-      _pageController.jumpToPage(_currentIndex);
-
-      // 确保新索引被加载
-      _loadedIndices.add(_currentIndex);
-    }
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  /// 预取相邻图片
-  ///
-  /// 在 PageView 的 onPageChanged 中触发
-  /// 滑动到第 N 张时，预取第 N+1 张（和可选的 N-1 张）
-  /// Requirements: 17.2
-  void _prefetchAdjacentImages(int currentIndex) {
-    if (!ImageCacheService.isInitialized) return;
-
-    final cacheService = ImageCacheService.instance;
-    final api = ref.read(connectionProvider.notifier).api;
-    final keysToPreload = <String>[];
-
-    // 收集需要预取的图片 key
-    // 预取下一张（N+1）
-    if (currentIndex + 1 < widget.items.length) {
-      final nextItem = widget.items[currentIndex + 1];
-      if (nextItem.mediaType == MediaType.image) {
-        final uuid = nextItem.storageUuid ?? widget.storageUuid ?? '';
-        final key = _buildCacheKey(uuid, nextItem.fullPath);
-        keysToPreload.add(key);
-
-        // 标记为已加载，这样 PageView 滑动到时可以直接显示
-        _loadedIndices.add(currentIndex + 1);
-      }
-    }
-
-    // 可选：预取上一张（N-1），用户可能往回滑
-    if (currentIndex - 1 >= 0) {
-      final prevItem = widget.items[currentIndex - 1];
-      if (prevItem.mediaType == MediaType.image) {
-        final uuid = prevItem.storageUuid ?? widget.storageUuid ?? '';
-        final key = _buildCacheKey(uuid, prevItem.fullPath);
-        keysToPreload.add(key);
-
-        // 标记为已加载
-        _loadedIndices.add(currentIndex - 1);
-      }
-    }
-
-    // 执行预取
-    if (keysToPreload.isNotEmpty) {
-      _log('预取相邻图片: $keysToPreload');
-      cacheService.prefetch(
-        keysToPreload,
-        thumbnail: true, // 详情页轮播图使用缩略图
-        downloader: (key) => api.downloadByKey(key, thumbnail: true),
-      );
-    }
-  }
-
-  /// 构建缓存 key
-  String _buildCacheKey(String storageUuid, String path) {
-    return NasPathUtils.buildKey(
-      storageUuid: storageUuid,
-      username: widget.postUsername,
-      path: path,
+  /// 构建页面指示器（供外部使用）
+  static Widget buildIndicator({
+    required int itemCount,
+    required int currentIndex,
+    Color? activeColor,
+    Color? inactiveColor,
+  }) {
+    if (itemCount <= 1) return const SizedBox.shrink();
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(itemCount, (index) {
+        final isActive = index == currentIndex;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          margin: EdgeInsets.symmetric(horizontal: 6.w),
+          width: 12.w,
+          height: 12.w,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isActive
+                ? (activeColor ?? Colors.blue)
+                : (inactiveColor ?? Colors.grey.withValues(alpha: 0.4)),
+          ),
+        );
+      }),
     );
   }
 
-  /// 日志输出
-  void _log(String message) {
-    if (kDebugMode) {
-      debugPrint('[MediaCarousel] $message');
-    }
+  String _buildItemsSignature(List<PostAttachment> items) {
+    if (items.isEmpty) return 'empty';
+    final first = items.first.fullPath;
+    final last = items.last.fullPath;
+    return '${items.length}:$first:$last';
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final appColors = AppColors.of(context);
+    final itemCount = items.length;
+    final externalIndex = currentIndex;
+    final maxIndex = itemCount == 0 ? 0 : itemCount - 1;
+    final initialIndex = externalIndex.clamp(0, maxIndex);
 
-    if (widget.items.isEmpty) {
+    final pageController = usePageController(initialPage: initialIndex);
+    final isMounted = useIsMounted();
+    final currentIndexState = useState<int>(initialIndex);
+    final loadedIndicesRef = useRef<Set<int>>({});
+    final prefetchKeysRef = useRef<Set<String>>({});
+    final itemsSignatureRef = useRef<String>(_buildItemsSignature(items));
+    final postUsernameRef = useRef<String>(postUsername);
+    final storageUuidRef = useRef<String?>(storageUuid);
+    final externalIndexRef = useRef<int>(externalIndex);
+
+    void logMessage(String message) {
+      if (kDebugMode) {
+        debugPrint('[MediaCarousel] $message');
+      }
+    }
+
+    void updateLoadedIndices(int index) {
+      final loadedIndices = loadedIndicesRef.value;
+      loadedIndices.add(index);
+      if (index > 0) loadedIndices.add(index - 1);
+      if (index < itemCount - 1) loadedIndices.add(index + 1);
+    }
+
+    String buildCacheKey(String storageUuidValue, String path) {
+      return NasPathUtils.buildKey(
+        storageUuid: storageUuidValue,
+        username: postUsername,
+        path: path,
+      );
+    }
+
+    void prefetchAdjacentImages(int index) {
+      if (!ImageCacheService.isInitialized) return;
+
+      final cacheService = ImageCacheService.instance;
+      final api = ref.read(connectionProvider.notifier).api;
+      final keysToPreload = <String>[];
+
+      if (index + 1 < itemCount) {
+        final nextItem = items[index + 1];
+        if (nextItem.mediaType == MediaType.image) {
+          final uuid = nextItem.storageUuid ?? storageUuid ?? '';
+          final key = buildCacheKey(uuid, nextItem.fullPath);
+          keysToPreload.add(key);
+        }
+      }
+
+      if (index - 1 >= 0) {
+        final prevItem = items[index - 1];
+        if (prevItem.mediaType == MediaType.image) {
+          final uuid = prevItem.storageUuid ?? storageUuid ?? '';
+          final key = buildCacheKey(uuid, prevItem.fullPath);
+          keysToPreload.add(key);
+        }
+      }
+
+      if (keysToPreload.isNotEmpty) {
+        logMessage('预取相邻图片: $keysToPreload');
+        cacheService.cancelPrefetchBatch(
+          prefetchKeysRef.value.toList(growable: false),
+          thumbnail: false,
+        );
+        prefetchKeysRef.value
+          ..clear()
+          ..addAll(keysToPreload);
+        cacheService.prefetch(
+          keysToPreload,
+          thumbnail: false,
+          downloader: (key) => api.downloadByKey(key, thumbnail: false),
+        );
+      }
+    }
+
+    useEffect(() {
+      final index = currentIndexState.value;
+      updateLoadedIndices(index);
+      prefetchAdjacentImages(index);
+      return null;
+    }, const []);
+
+    useEffect(() {
+      final newSignature = _buildItemsSignature(items);
+      final signatureChanged =
+          newSignature != itemsSignatureRef.value ||
+          postUsernameRef.value != postUsername ||
+          storageUuidRef.value != storageUuid;
+
+      if (signatureChanged) {
+        logMessage(
+          'didUpdateWidget: signatureChanged=true oldIndex=${currentIndexState.value} newWidgetCurrent=$externalIndex oldWidgetCurrent=${externalIndexRef.value}',
+        );
+        itemsSignatureRef.value = newSignature;
+        postUsernameRef.value = postUsername;
+        storageUuidRef.value = storageUuid;
+
+        if (ImageCacheService.isInitialized) {
+          ImageCacheService.instance.cancelPrefetchBatch(
+            prefetchKeysRef.value.toList(growable: false),
+            thumbnail: false,
+          );
+        }
+        prefetchKeysRef.value.clear();
+        loadedIndicesRef.value.clear();
+
+        final maxIdx = itemCount == 0 ? 0 : itemCount - 1;
+        final clampedIndex = externalIndex.clamp(0, maxIdx);
+        currentIndexState.value = clampedIndex;
+        updateLoadedIndices(clampedIndex);
+
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!isMounted()) return;
+          if (pageController.hasClients) {
+            pageController.jumpToPage(clampedIndex);
+          }
+        });
+
+        prefetchAdjacentImages(clampedIndex);
+      } else if (externalIndex != externalIndexRef.value) {
+        if (externalIndex != currentIndexState.value) {
+          logMessage(
+            'didUpdateWidget: externalIndexChange oldCurrent=${currentIndexState.value} newWidgetCurrent=$externalIndex',
+          );
+          currentIndexState.value = externalIndex;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!isMounted()) return;
+            if (pageController.hasClients) {
+              pageController.jumpToPage(externalIndex);
+            }
+          });
+          updateLoadedIndices(externalIndex);
+          prefetchAdjacentImages(externalIndex);
+        }
+      }
+
+      externalIndexRef.value = externalIndex;
+
+      return null;
+    }, [items, postUsername, storageUuid, externalIndex]);
+
+    useEffect(() {
+      return () {
+        if (ImageCacheService.isInitialized) {
+          ImageCacheService.instance.cancelPrefetchBatch(
+            prefetchKeysRef.value.toList(growable: false),
+            thumbnail: false,
+          );
+        }
+      };
+    }, const []);
+
+    if (items.isEmpty) {
       return _buildEmptyState(appColors);
     }
 
+    logMessage(
+      'build: items=$itemCount currentIndex=${currentIndexState.value} widget.currentIndex=$externalIndex',
+    );
+    final displayIndex = currentIndexState.value + 1;
+    final totalCount = itemCount;
+
+    final loadedIndices = loadedIndicesRef.value;
+
     return Stack(
       children: [
-        // 媒体页面
         PageView.builder(
-          controller: _pageController,
-          itemCount: widget.items.length,
+          controller: pageController,
+          itemCount: itemCount,
           onPageChanged: (index) {
-            setState(() {
-              _currentIndex = index;
-              // 标记当前索引为已加载
-              _loadedIndices.add(index);
+            logMessage(
+              'onPageChanged: index=$index oldCurrent=${currentIndexState.value} items=$itemCount',
+            );
+            currentIndexState.value = index;
+            updateLoadedIndices(index);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!isMounted()) return;
+              onIndexChanged?.call(index);
             });
-            widget.onIndexChanged?.call(index);
 
-            // 预取相邻图片
-            // Requirements: 17.2
-            _prefetchAdjacentImages(index);
+            prefetchAdjacentImages(index);
           },
           itemBuilder: (context, index) {
-            final item = widget.items[index];
-            return _buildMediaItem(context, item, index, appColors);
+            final item = items[index];
+            final isLoaded = loadedIndices.contains(index);
+            return _buildMediaItem(context, item, index, appColors, isLoaded);
           },
         ),
-        // 页面指示器
-        if (widget.items.length > 1)
+        if (itemCount > 1)
+          Positioned(
+            top: 16.h,
+            right: 16.w,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 12.h),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(32.r),
+              ),
+              child: Text(
+                '$displayIndex / $totalCount',
+                style: TextStyle(fontSize: 26.sp, color: Colors.white),
+              ),
+            ),
+          ),
+        if (showIndicator && itemCount > 1)
           Positioned(
             bottom: 32.h,
             left: 0,
             right: 0,
-            child: _buildPageIndicator(appColors),
+            child: _buildPageIndicator(
+              appColors,
+              currentIndexState.value,
+              itemCount,
+            ),
           ),
       ],
     );
@@ -226,10 +337,11 @@ class _MediaCarouselState extends ConsumerState<MediaCarousel> {
     PostAttachment item,
     int index,
     AppColors? appColors,
+    bool isLoaded,
   ) {
     return GestureDetector(
-      onTap: () => widget.onItemTap?.call(index, item),
-      child: _buildMediaContent(context, item, index, appColors),
+      onTap: () => onItemTap?.call(index, item),
+      child: _buildMediaContent(context, item, index, appColors, isLoaded),
     );
   }
 
@@ -238,10 +350,11 @@ class _MediaCarouselState extends ConsumerState<MediaCarousel> {
     PostAttachment item,
     int index,
     AppColors? appColors,
+    bool isLoaded,
   ) {
     switch (item.mediaType) {
       case MediaType.image:
-        return _buildImageContent(context, item, index, appColors);
+        return _buildImageContent(context, item, index, appColors, isLoaded);
       case MediaType.video:
         return _buildVideoContent(item, appColors);
       case MediaType.audio:
@@ -256,14 +369,11 @@ class _MediaCarouselState extends ConsumerState<MediaCarousel> {
     PostAttachment item,
     int index,
     AppColors? appColors,
+    bool isLoaded,
   ) {
-    // 获取 storageUuid：优先使用附件自带的，否则使用传入的
-    final uuid = item.storageUuid ?? widget.storageUuid ?? '';
+    final uuid = item.storageUuid ?? storageUuid ?? '';
 
-    // 懒加载策略：只有在 _loadedIndices 中的索引才真正加载图片
-    // Requirements: 17.1
-    if (!_loadedIndices.contains(index)) {
-      // 未加载的图片显示占位符
+    if (!isLoaded) {
       return Container(
         color: appColors?.cardBackground ?? Colors.grey[100],
         child: Center(
@@ -284,13 +394,14 @@ class _MediaCarouselState extends ConsumerState<MediaCarousel> {
 
     return NasCachedImage(
       storageUuid: uuid,
-      postUsername: widget.postUsername,
+      postUsername: postUsername,
       path: item.fullPath,
       fit: BoxFit.contain, // 保持原始比例，不拉伸
       width: double.infinity,
       // 只限制宽度，让高度自适应，避免拉伸
       memCacheWidth: targetWidthPx,
-      thumbnail: true, // 详情页轮播图默认显示缩略图，点击全屏查看器可查看原图
+      thumbnail: false, // 默认使用原图
+      preferOriginal: true,
       // 使用简单的灰色背景作为占位，避免闪烁
       placeholder: (context) =>
           Container(color: appColors?.cardBackground ?? Colors.grey[100]),
@@ -442,21 +553,34 @@ class _MediaCarouselState extends ConsumerState<MediaCarousel> {
     );
   }
 
-  Widget _buildPageIndicator(AppColors? appColors) {
+  Widget _buildPageIndicator(
+    AppColors? appColors,
+    int currentIndex,
+    int itemCount,
+  ) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
-      children: List.generate(widget.items.length, (index) {
-        final isActive = index == _currentIndex;
+      children: List.generate(itemCount, (index) {
+        final isActive = index == currentIndex;
         return AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           margin: EdgeInsets.symmetric(horizontal: 6.w),
-          width: isActive ? 32.w : 12.w,
-          height: 12.h,
+          width: 12.w,
+          height: 12.w,
           decoration: BoxDecoration(
+            shape: BoxShape.circle,
             color: isActive
-                ? appColors?.primaryBlue
+                ? (appColors?.primaryBlue ?? Colors.blue)
                 : Colors.white.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(6.r),
+            boxShadow: isActive
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.1),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
         );
       }),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:geolocator/geolocator.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/services/location/location_service.dart';
 import '../../models/post.dart';
 
 /// 帖子标题组件
@@ -87,24 +89,127 @@ class PostTags extends StatelessWidget {
   }
 }
 
-/// 帖子发布信息组件（日期+位置）
-class PostPublishInfo extends StatelessWidget {
+/// 帖子发布信息组件（日期+位置+距离）
+class PostPublishInfo extends StatefulWidget {
   final DateTime createdAt;
   final String? location;
 
   const PostPublishInfo({super.key, required this.createdAt, this.location});
 
   @override
+  State<PostPublishInfo> createState() => _PostPublishInfoState();
+}
+
+class _PostPublishInfoState extends State<PostPublishInfo> {
+  /// 当前用户位置
+  Position? _currentPosition;
+
+  /// 是否正在获取位置
+  bool _isLoadingPosition = false;
+
+  @override
+  void initState() {
+    super.initState();
+    debugPrint('[PostPublishInfo] location: ${widget.location}');
+    // 如果帖子有位置信息，尝试获取当前位置来计算距离
+    if (widget.location != null && widget.location!.isNotEmpty) {
+      final postLocation = LocationInfo.fromJsonString(widget.location);
+      debugPrint(
+        '[PostPublishInfo] 解析结果: name=${postLocation?.name}, lat=${postLocation?.latitude}, lon=${postLocation?.longitude}',
+      );
+      _getCurrentPosition();
+    }
+  }
+
+  /// 获取当前位置
+  Future<void> _getCurrentPosition() async {
+    // 检查帖子位置是否有坐标
+    final postLocation = LocationInfo.fromJsonString(widget.location);
+    if (postLocation == null || !postLocation.hasCoordinates) {
+      return; // 帖子没有坐标，不需要获取当前位置
+    }
+
+    setState(() => _isLoadingPosition = true);
+
+    try {
+      // 检查权限（不请求，只检查）
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return; // 没有权限，不显示距离
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low, // 低精度即可，省电
+          timeLimit: Duration(seconds: 5),
+        ),
+      );
+
+      if (mounted) {
+        setState(() => _currentPosition = position);
+      }
+    } catch (e) {
+      debugPrint('[PostPublishInfo] 获取位置失败: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingPosition = false);
+      }
+    }
+  }
+
+  /// 计算并格式化距离
+  String? _formatDistance(LocationInfo postLocation) {
+    if (_currentPosition == null || !postLocation.hasCoordinates) {
+      return null;
+    }
+
+    final meters = Geolocator.distanceBetween(
+      _currentPosition!.latitude,
+      _currentPosition!.longitude,
+      postLocation.latitude!,
+      postLocation.longitude!,
+    );
+
+    if (meters < 100) {
+      return '附近';
+    } else if (meters < 1000) {
+      return '${meters.toInt()}m';
+    } else if (meters < 10000) {
+      return '${(meters / 1000).toStringAsFixed(1)}km';
+    } else {
+      return '${(meters / 1000).toInt()}km';
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
-    final dateStr = _formatDateTime(createdAt);
+    final dateStr = _formatDateTime(widget.createdAt);
+
+    // 解析位置信息
+    final postLocation = LocationInfo.fromJsonString(widget.location);
+    final locationName = postLocation?.name;
+    final distance = postLocation != null
+        ? _formatDistance(postLocation)
+        : null;
+
+    // 构建位置显示文本
+    String? locationText;
+    if (locationName != null && locationName.isNotEmpty) {
+      if (distance != null) {
+        locationText = '$locationName · $distance';
+      } else if (_isLoadingPosition && postLocation!.hasCoordinates) {
+        locationText = '$locationName · ...';
+      } else {
+        locationText = locationName;
+      }
+    }
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 32.w),
       child: Text(
-        location != null && location!.isNotEmpty
-            ? '$dateStr    $location'
-            : dateStr,
+        locationText != null ? '$dateStr    $locationText' : dateStr,
         style: TextStyle(fontSize: 24.sp, color: appColors?.hintText),
       ),
     );

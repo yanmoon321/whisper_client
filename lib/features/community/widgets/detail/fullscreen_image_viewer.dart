@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import '../../../../core/providers/connection_provider.dart';
@@ -12,10 +13,10 @@ import '../../models/post_attachment.dart';
 ///
 /// 功能特性：
 /// - 使用 photo_view 库实现缩放、滑动切换
-/// - 默认显示缩略图，点击"查看原图"加载原图
+/// - 默认显示缩略图
 /// - 视频显示播放图标
 /// - 快速点击关闭（不影响缩放手势）
-class FullscreenImageViewer extends ConsumerStatefulWidget {
+class FullscreenImageViewer extends HookConsumerWidget {
   final List<PostAttachment> images;
   final int initialIndex;
   final String postUsername;
@@ -58,82 +59,45 @@ class FullscreenImageViewer extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<FullscreenImageViewer> createState() =>
-      _FullscreenImageViewerState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pageController = usePageController(initialPage: initialIndex);
+    final currentIndex = useState<int>(initialIndex);
+    final pointerDownPosition = useRef<Offset?>(null);
+    final pointerDownTime = useRef<DateTime?>(null);
+    final activePointerCount = useState<int>(0);
 
-class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
-  late PageController _pageController;
-  late int _currentIndex;
-
-  // 快速点击检测
-  Offset? _pointerDownPosition;
-  DateTime? _pointerDownTime;
-
-  // 原图状态跟踪
-  final Map<int, bool> _hasOriginalMap = {};
-  final Map<int, bool> _loadingOriginalMap = {};
-  final Map<int, VoidCallback> _loadOriginalCallbacks = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _currentIndex = widget.initialIndex;
-    _pageController = PageController(initialPage: _currentIndex);
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  /// 处理 pointer down 事件
-  void _onPointerDown(PointerDownEvent event) {
-    _pointerDownPosition = event.position;
-    _pointerDownTime = DateTime.now();
-  }
-
-  /// 处理 pointer up 事件，检测是否为快速点击
-  void _onPointerUp(PointerUpEvent event) {
-    if (_pointerDownPosition == null || _pointerDownTime == null) return;
-
-    final distance = (event.position - _pointerDownPosition!).distance;
-    final duration = DateTime.now().difference(_pointerDownTime!);
-
-    // 快速点击判定：移动距离 < 20 像素，按下时间 < 200ms
-    // 长按（> 300ms）不触发关闭，为以后添加长按功能做准备
-    if (distance < 20 && duration.inMilliseconds < 200) {
-      Navigator.of(context).pop();
+    void onPointerDown(PointerDownEvent event) {
+      activePointerCount.value = activePointerCount.value + 1;
+      pointerDownPosition.value = event.position;
+      pointerDownTime.value = DateTime.now();
     }
 
-    _pointerDownPosition = null;
-    _pointerDownTime = null;
-  }
+    void onPointerUp(PointerUpEvent event) {
+      final pointerCountBeforeUp = activePointerCount.value;
+      final downPosition = pointerDownPosition.value;
+      final downTime = pointerDownTime.value;
+      if (downPosition == null || downTime == null) {
+        if (pointerCountBeforeUp > 0) {
+          activePointerCount.value = pointerCountBeforeUp - 1;
+        }
+        return;
+      }
 
-  /// 更新原图加载状态
-  void _updateOriginalStatus(
-    int index, {
-    required bool hasOriginal,
-    required bool loading,
-  }) {
-    setState(() {
-      _hasOriginalMap[index] = hasOriginal;
-      _loadingOriginalMap[index] = loading;
-    });
-  }
+      final distance = (event.position - downPosition).distance;
+      final duration = DateTime.now().difference(downTime);
 
-  /// 注册加载原图的回调
-  void _registerLoadOriginalCallback(int index, VoidCallback callback) {
-    _loadOriginalCallbacks[index] = callback;
-  }
+      if (pointerCountBeforeUp == 1 &&
+          distance < 20 &&
+          duration.inMilliseconds < 200) {
+        Navigator.of(context).pop();
+      }
 
-  @override
-  Widget build(BuildContext context) {
-    final hasOriginal = _hasOriginalMap[_currentIndex] ?? false;
-    final loadingOriginal = _loadingOriginalMap[_currentIndex] ?? false;
-    final currentImage = widget.images[_currentIndex];
-    final isVideo = currentImage.mediaType == MediaType.video;
+      if (pointerCountBeforeUp > 0) {
+        activePointerCount.value = pointerCountBeforeUp - 1;
+      }
+      pointerDownPosition.value = null;
+      pointerDownTime.value = null;
+    }
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -146,19 +110,23 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
         extendBodyBehindAppBar: true,
         body: Stack(
           children: [
-            // 使用 Listener 捕获原始 pointer 事件，实现快速点击关闭
             Listener(
-              onPointerDown: _onPointerDown,
-              onPointerUp: _onPointerUp,
+              onPointerDown: onPointerDown,
+              onPointerUp: onPointerUp,
               child: PhotoViewGallery.builder(
                 scrollPhysics: const BouncingScrollPhysics(),
-                pageController: _pageController,
-                itemCount: widget.images.length,
+                pageController: pageController,
+                itemCount: images.length,
                 onPageChanged: (index) {
-                  setState(() => _currentIndex = index);
+                  currentIndex.value = index;
                 },
                 builder: (context, index) {
-                  return _buildPhotoViewItem(widget.images[index], index);
+                  return _buildPhotoViewItem(
+                    context: context,
+                    ref: ref,
+                    image: images[index],
+                    index: index,
+                  );
                 },
                 backgroundDecoration: const BoxDecoration(color: Colors.black),
                 loadingBuilder: (context, event) => Center(
@@ -173,24 +141,20 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
                 ),
               ),
             ),
-            // 顶部栏
-            _buildTopBar(),
-            // 底部指示器
-            if (widget.images.length > 1) _buildBottomIndicator(),
-            // 查看原图按钮（非视频且未加载原图时显示）
-            if (!isVideo && !hasOriginal)
-              _buildLoadOriginalButton(loadingOriginal),
+            _buildTopBar(context),
           ],
         ),
       ),
     );
   }
 
-  PhotoViewGalleryPageOptions _buildPhotoViewItem(
-    PostAttachment image,
-    int index,
-  ) {
-    final uuid = image.storageUuid ?? widget.storageUuid ?? '';
+  PhotoViewGalleryPageOptions _buildPhotoViewItem({
+    required BuildContext context,
+    required WidgetRef ref,
+    required PostAttachment image,
+    required int index,
+  }) {
+    final uuid = image.storageUuid ?? storageUuid ?? '';
     final api = ref.read(connectionProvider.notifier).api;
     final mediaQuery = MediaQuery.of(context);
     final topPadding = mediaQuery.padding.top;
@@ -200,22 +164,14 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
       child: _NasPhotoViewChild(
         index: index,
         storageUuid: uuid,
-        postUsername: widget.postUsername,
+        postUsername: postUsername,
         path: image.fullPath,
         api: api,
         topPadding: topPadding,
         bottomPadding: bottomPadding,
         isVideo: image.mediaType == MediaType.video,
-        onStatusChanged: (hasOriginal, loading) {
-          _updateOriginalStatus(
-            index,
-            hasOriginal: hasOriginal,
-            loading: loading,
-          );
-        },
-        onRegisterCallback: (callback) {
-          _registerLoadOriginalCallback(index, callback);
-        },
+        onStatusChanged: (_, __) {},
+        onRegisterCallback: (_) {},
       ),
       minScale: PhotoViewComputedScale.contained,
       maxScale: PhotoViewComputedScale.covered * 3,
@@ -224,46 +180,7 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
     );
   }
 
-  /// 构建"查看原图"按钮
-  Widget _buildLoadOriginalButton(bool loading) {
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
-    return Positioned(
-      bottom: bottomPadding + 120.h,
-      left: 0,
-      right: 0,
-      child: Center(
-        child: GestureDetector(
-          onTap: () {
-            final callback = _loadOriginalCallbacks[_currentIndex];
-            callback?.call();
-          },
-          child: Container(
-            padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 16.h),
-            decoration: BoxDecoration(
-              color: Colors.black54,
-              borderRadius: BorderRadius.circular(48.r),
-              border: Border.all(color: Colors.white54),
-            ),
-            child: loading
-                ? SizedBox(
-                    width: 24.r,
-                    height: 24.r,
-                    child: const CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : Text(
-                    '查看原图',
-                    style: TextStyle(color: Colors.white, fontSize: 28.sp),
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTopBar() {
+  Widget _buildTopBar(BuildContext context) {
     return Positioned(
       top: 0,
       left: 0,
@@ -277,56 +194,7 @@ class _FullscreenImageViewerState extends ConsumerState<FullscreenImageViewer> {
                 onPressed: () => Navigator.of(context).pop(),
                 icon: Icon(Icons.close, color: Colors.white, size: 48.r),
               ),
-              const Spacer(),
-              if (widget.images.length > 1)
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 24.w,
-                    vertical: 12.h,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(32.r),
-                  ),
-                  child: Text(
-                    '${_currentIndex + 1} / ${widget.images.length}',
-                    style: TextStyle(fontSize: 28.sp, color: Colors.white),
-                  ),
-                ),
-              const Spacer(),
-              SizedBox(width: 96.w),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBottomIndicator() {
-    return Positioned(
-      bottom: 0,
-      left: 0,
-      right: 0,
-      child: SafeArea(
-        child: Container(
-          padding: EdgeInsets.symmetric(vertical: 32.h),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(widget.images.length, (index) {
-              final isActive = index == _currentIndex;
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                margin: EdgeInsets.symmetric(horizontal: 6.w),
-                width: isActive ? 32.w : 12.w,
-                height: 12.h,
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(6.r),
-                ),
-              );
-            }),
           ),
         ),
       ),

@@ -652,6 +652,21 @@ class NasBridge {
       }
 
       if (needConnect) {
+        // 修复：如果是强制重连，使用 reconnectToRelay 方法（Go 端会将 force 设置为 true）
+        if (forceReconnect) {
+          debugPrint('[NasBridge] 强制重连模式，调用 Go reconnectToRelay: $peerId');
+          try {
+            await _channel.invokeMethod('reconnectToRelay', {
+              'relayAddr': relayAddr ?? '',
+              'nasPeerID': peerId,
+            });
+            _lastTargetNasPeerId = peerId;
+            return (success: true, message: '已重连 NAS (Relay)');
+          } catch (e) {
+            return (success: false, message: '重连异常: $e');
+          }
+        }
+
         debugPrint('[NasBridge] 调用 Go 连接中继: $peerId, relayAddr: $relayAddr');
         // 注意：当前使用兼容版本，只传nasPeerID
         final bool success = await _channel.invokeMethod('connectToRelay', {
@@ -712,7 +727,8 @@ class NasBridge {
 
   /// 连接信息类
   /// 用于判断当前是 LAN 直连、打洞直连还是中继连接
-  static Future<Map<String, dynamic>?> getConnectionInfo() async {
+  /// 连接信息模型
+  static Future<ConnectionInfo?> getConnectionInfo() async {
     if (_state != NasNodeState.running) {
       debugPrint('[NasBridge] 节点未运行，无法获取连接信息');
       return null;
@@ -721,9 +737,8 @@ class NasBridge {
     try {
       final result = await _channel.invokeMethod('getConnectionInfo');
       if (result is Map) {
-        final info = Map<String, dynamic>.from(result);
-        debugPrint('[NasBridge] 连接信息: $info');
-        return info;
+        final map = Map<String, dynamic>.from(result);
+        return ConnectionInfo.fromMap(map);
       }
       return null;
     } catch (e) {
@@ -745,16 +760,26 @@ class NasBridge {
       return 'disconnected';
     }
 
-    final type = info['type'] as String? ?? 'disconnected';
-    final remoteAddr = info['remoteAddr'] as String? ?? '';
-    final connectedness = info['connectedness'] as String? ?? 'NotConnected';
+    final type = info.type;
+    final remoteAddr = info.remoteAddr;
+    final connectedness = info.connectedness;
 
     debugPrint('========== 连接信息 ==========');
     debugPrint('连接类型: $type');
     debugPrint('远端地址: $remoteAddr');
     debugPrint('连接状态: $connectedness');
-    debugPrint('是否中继: ${info['isRelay']}');
-    debugPrint('是否内网: ${info['isLan']}');
+    // 如果是 LAN 连接，不需要打印打洞信息
+    if (type == 'direct_lan') {
+      debugPrint('连接属性: LAN (内网直连)');
+      debugPrint('==============================');
+      return type;
+    }
+
+    if (info.isRelay) {
+      debugPrint('连接属性: Relay (中继)');
+    } else if (info.isLan) {
+      debugPrint('连接属性: LAN (内网直连)');
+    }
     debugPrint('==============================');
 
     return type;
@@ -773,5 +798,43 @@ class NasBridge {
       debugPrint('[NasBridge] 停止节点失败: $e');
     }
     _lastTargetNasPeerId = null;
+  }
+}
+
+/// 连接信息数据类
+class ConnectionInfo {
+  final String type;
+  final String remoteAddr;
+  final String connectedness;
+  final bool isRelay;
+  final bool isLan;
+  final String? primaryPath;
+  final int availablePathMask;
+
+  ConnectionInfo({
+    required this.type,
+    required this.remoteAddr,
+    required this.connectedness,
+    this.isRelay = false,
+    this.isLan = false,
+    this.primaryPath,
+    this.availablePathMask = 0,
+  });
+
+  factory ConnectionInfo.fromMap(Map<String, dynamic> map) {
+    return ConnectionInfo(
+      type: map['type'] as String? ?? 'unknown',
+      remoteAddr: map['remoteAddr'] as String? ?? '',
+      connectedness: map['connectedness'] as String? ?? 'NotConnected',
+      isRelay: map['isRelay'] as bool? ?? false,
+      isLan: map['isLan'] as bool? ?? false,
+      primaryPath: map['primaryPath'] as String?,
+      availablePathMask: map['availablePathMask'] as int? ?? 0,
+    );
+  }
+
+  @override
+  String toString() {
+    return 'ConnectionInfo(type: $type, remoteAddr: $remoteAddr, isLan: $isLan, mask: $availablePathMask)';
   }
 }

@@ -182,8 +182,14 @@ class _VideoPickerPageState extends ConsumerState<VideoPickerPage>
         children: [
           // 返回按钮
           IconButton(
+            padding: EdgeInsets.zero,
+            iconSize: 46.r,
             onPressed: onBack,
-            icon: Icon(Icons.arrow_back_ios, size: 40.r, color: textColor),
+            icon: Icon(
+              Icons.arrow_back_ios_new,
+              size: 46.r,
+              color: textColor,
+            ),
           ),
           // 标题（居中）
           Expanded(

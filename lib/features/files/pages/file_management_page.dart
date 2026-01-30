@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:go_router/go_router.dart';
-import '../widgets/file_management/file_search_bar.dart';
 import '../widgets/file_management/quick_actions_bar.dart';
 import '../widgets/file_management/file_control_bar.dart';
 import '../widgets/file_management/selection_top_bar.dart';
@@ -33,11 +32,12 @@ import '../../../core/providers/connection/connection_state_extension.dart';
 import '../data/repositories/file_repository.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../../../core/utils/error_handler.dart';
+import '../../files/pages/file_search_page.dart';
 
 // ============================================================================
 // [DEBUG] 传输进度调试 - 测试完成后删除此 import
 // ============================================================================
-import '../../../core/providers/nas_msg_provider.dart';
+// import '../../../core/providers/nas_msg_provider.dart';
 
 class FileManagementPage extends ConsumerStatefulWidget {
   final bool showCreateFolderOnLoad;
@@ -47,8 +47,10 @@ class FileManagementPage extends ConsumerStatefulWidget {
   ConsumerState<FileManagementPage> createState() => _FileManagementPageState();
 }
 
-class _FileManagementPageState extends ConsumerState<FileManagementPage> {
+class _FileManagementPageState extends ConsumerState<FileManagementPage>
+    with TickerProviderStateMixin {
   final TextEditingController _folderNameCtrl = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   List<Map<String, dynamic>> _volumes = [];
   int _selectedLocation = 0;
@@ -56,16 +58,148 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
   bool _loadingChildren = false;
   ConnectionStatus? _lastConnectionStatus;
 
+  // === 弹性动画控制器 ===
+  late AnimationController _quickActionsController;
+  late AnimationController _searchController;
+  late AnimationController _titleController;
+
+  // 当前折叠状态
+  bool _isCollapsed = false;
+  // 上一次滚动位置（用于检测滚动方向）
+  double _lastScrollOffset = 0.0;
+  // 累计滑动距离（用于判断是否触发展开动画）
+  double _scrollDelta = 0.0;
+  // 展开动画触发的滑动距离阈值
+  static const double _expandScrollThreshold = 100.0;
+
+  void _logStorages(String tag, List<Map<String, dynamic>> storages) {
+    debugPrint('[FileManagementPage] $tag: storages.length=${storages.length}');
+    for (var i = 0; i < storages.length; i++) {
+      final s = storages[i];
+      final name = s['name'];
+      final uuid = s['uuid'];
+      final devpath = s['devpath'];
+      final type = s['type'] ?? s['devtype'] ?? s['fsType'];
+      final size = s['size'] ?? s['total'] ?? s['totalSize'];
+      final used = s['used'] ?? s['usedSize'];
+      final avail = s['available'] ?? s['free'] ?? s['freeSize'];
+      debugPrint(
+        '[FileManagementPage] $tag[$i]: name=$name uuid=$uuid devpath=$devpath type=$type size=$size used=$used available=$avail rawKeys=${s.keys.toList()}',
+      );
+    }
+  }
+
+  List<Map<String, dynamic>> _parseStoragesFromStorageInfoResponse(
+    Map<String, dynamic>? jb,
+  ) {
+    if (jb == null) return [];
+
+    dynamic raw = jb['data'];
+    if (raw is Map<String, dynamic>) {
+      raw =
+          raw['volumes'] ??
+          raw['storages'] ??
+          raw['storage'] ??
+          raw['items'] ??
+          raw['list'] ??
+          raw['data'];
+    }
+
+    raw ??= jb['volumes'] ?? jb['storages'] ?? jb['storage'];
+
+    if (raw is List) {
+      return raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+
+    return [];
+  }
+
   @override
   void initState() {
     super.initState();
+    _initAnimationControllers();
+    _scrollController.addListener(_onScroll);
     // 延迟执行，避免在 widget tree building 时修改 provider
     Future.microtask(() => _initStorage());
+  }
+
+  void _initAnimationControllers() {
+    // 快捷应用动画：350ms，使用弹性曲线
+    _quickActionsController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 350),
+      value: 1.0, // 初始展开
+    );
+
+    // 搜索框动画：400ms，使用弹性曲线
+    _searchController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+      value: 1.0,
+    );
+
+    // 标题动画：300ms
+    _titleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+      value: 1.0,
+    );
+  }
+
+  void _onScroll() {
+    final offset = _scrollController.offset;
+    final delta = offset - _lastScrollOffset; // 正值=上滑，负值=下滑
+    final isScrollingDown = delta < 0; // 下滑（手指向下，offset 减小）
+    _lastScrollOffset = offset;
+
+    // 折叠触发阈值：当滚动到这个距离时触发折叠动画
+    const collapseThreshold = 100.0;
+
+    // 统一的动画时长和曲线
+    const duration = Duration(milliseconds: 300);
+    const curve = Curves.easeOutCubic;
+
+    if (offset >= collapseThreshold && !_isCollapsed) {
+      // 触发折叠动画 - 所有元素同步
+      _isCollapsed = true;
+      _scrollDelta = 0.0; // 重置累计滑动距离
+      _quickActionsController.animateTo(0.0, duration: duration, curve: curve);
+      _searchController.animateTo(0.0, duration: duration, curve: curve);
+      _titleController.animateTo(0.0, duration: duration, curve: curve);
+    } else if (_isCollapsed) {
+      // 已折叠状态下，累计下滑距离
+      if (isScrollingDown) {
+        _scrollDelta += delta.abs(); // 累加下滑距离
+        // 当累计下滑距离超过阈值时，触发展开动画
+        if (_scrollDelta >= _expandScrollThreshold) {
+          _isCollapsed = false;
+          _scrollDelta = 0.0;
+          _quickActionsController.animateTo(
+            1.0,
+            duration: duration,
+            curve: curve,
+          );
+          _searchController.animateTo(1.0, duration: duration, curve: curve);
+          _titleController.animateTo(1.0, duration: duration, curve: curve);
+        }
+      } else {
+        // 上滑时重置累计距离
+        _scrollDelta = 0.0;
+      }
+    }
   }
 
   @override
   void dispose() {
     _folderNameCtrl.dispose();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _quickActionsController.dispose();
+    _searchController.dispose();
+    _titleController.dispose();
     super.dispose();
   }
 
@@ -120,10 +254,12 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
           final api = ref.read(connectionProvider.notifier).api;
           final res = await api.getStorageInfo();
           final jb = api.jsonOrNull<Map<String, dynamic>>(res);
-          if ((res.statusCode ?? 0) == 200 &&
-              jb != null &&
-              jb['data'] is List) {
-            final storages = (jb['data'] as List).cast<Map<String, dynamic>>();
+          if ((res.statusCode ?? 0) == 200) {
+            final storages = _parseStoragesFromStorageInfoResponse(jb);
+            debugPrint(
+              '[FileManagementPage] initStorage: getStorageInfo raw=$jb',
+            );
+            _logStorages('initStorage', storages);
             if (storages.isNotEmpty) {
               vols = storages;
               debugPrint(
@@ -315,6 +451,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
     });
 
     final double topPadding = MediaQuery.of(context).viewPadding.top;
+    final appColors = AppColors.of(context);
 
     return PopScope(
       canPop: !isSelectionMode,
@@ -325,117 +462,334 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
       },
       child: Stack(
         children: [
-          SafeArea(
-            bottom: false,
-            child: Scaffold(
-              resizeToAvoidBottomInset: false,
-              // extendBody: true,
-              appBar: AppBar(
-                title: Text(
-                  '文件',
-                  style: TextStyle(
-                    fontSize: 48.sp,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                elevation: 0,
-                actions: [
-                  AppBarActions(
-                    items: [
-                      AppBarActionItem(
-                        svgAsset: "assets/icons/add_circle_icon.svg",
-                        onTap: _showAddMenu,
-                      ),
-                      AppBarActionItem(
-                        svgAsset: "assets/icons/transmission_icon.svg",
-                        onTap: () {
-                          context.push('/transmission');
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              body: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  if (isSelectionMode) {
-                    _exitSelectionMode();
-                  }
-                },
-                child: Padding(
-                  padding: EdgeInsets.only(top: 30.h, right: 30.w, left: 30.w),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const FileSearchBar(),
-                      SizedBox(height: 46.h),
-                      const QuickActionsBar(),
-                      SizedBox(height: 63.h),
-                      FileControlBar(
-                        isGridMode: isGridMode,
-                        onModeChange: (mode) {
-                          ref
-                              .read(fileBrowserProvider.notifier)
-                              .setViewMode(mode);
-                        },
-                        onSelectTap: () {
-                          if (nodes.isNotEmpty) {
-                            _enterSelectionMode(null);
-                          }
-                        },
-                        sortConfig: sortConfig,
-                        onSortChanged: (config) {
-                          ref
-                              .read(fileBrowserProvider.notifier)
-                              .setSortConfig(config);
-                        },
-                      ),
-                      SizedBox(height: 16.h),
-                      Expanded(
-                        child: isLoading
-                            ? const Center(child: CircularProgressIndicator())
-                            : RefreshIndicator(
-                                onRefresh: _refreshDirTree,
-                                child: nodes.isEmpty
-                                    ? ListView(children: const [_EmptyState()])
-                                    : (isGridMode
-                                          ? FileGrid(
-                                              files: nodes,
-                                              onOpen: _openNode,
-                                              isSelectionMode: isSelectionMode,
-                                              selectedIds: selectedIds,
-                                              onSelectionChanged:
-                                                  _toggleNodeSelection,
-                                              onSelectionModeExit:
-                                                  _exitSelectionMode,
-                                              onLongPress: _handleLongPress,
-                                              onMoreTap: _showFileMoreMenu,
-                                            )
-                                          : FileList(
-                                              files: nodes,
-                                              onOpen: _openNode,
-                                              isSelectionMode: isSelectionMode,
-                                              selectedIds: selectedIds,
-                                              onSelectionChanged:
-                                                  _toggleNodeSelection,
-                                              onSelectionModeExit:
-                                                  _exitSelectionMode,
-                                              onLongPress: _handleLongPress,
-                                              onMoreTap: _showFileMoreMenu,
-                                            )),
+          Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: NestedScrollView(
+              controller: _scrollController,
+              headerSliverBuilder: (context, innerBoxIsScrolled) {
+                // 计算各元素的尺寸
+                final statusBarHeight = MediaQuery.of(context).viewPadding.top;
+                final screenWidth = MediaQuery.of(context).size.width;
+
+                // 搜索框展开时的参数（使用 .h 保持与原设计一致）
+                final expandedSearchHeight = 96.h;
+                final expandedSearchHPadding = 30.w;
+
+                // 搜索框折叠时的参数（在 AppBar 中）
+                final collapsedSearchHeight = 72.h; // 增大高度
+                final collapsedSearchLeft = 30.w;
+                // 折叠后搜索框右边距离 actions 按钮的空间（增大间距）
+                final actionsWidth = 180.w;
+
+                // 展开高度：标题(60) + 间距(20) + 搜索框(96) + 间距(30) + 快捷应用(100) + 底部间距(20)
+                final expandedHeight = 326.h;
+
+                return [
+                  SliverAppBar(
+                    floating: false, // 禁用浮动，避免自动弹回导致与动画不同步
+                    snap: false, // 禁用 snap
+                    pinned: true, // AppBar 固定不滑走
+                    expandedHeight: expandedHeight,
+                    collapsedHeight: kToolbarHeight,
+                    toolbarHeight: kToolbarHeight,
+                    backgroundColor: appColors?.scaffoldBackground,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 0,
+                    shadowColor: Colors.transparent,
+                    forceMaterialTransparency: true,
+                    automaticallyImplyLeading: false,
+                    titleSpacing: 0,
+                    title: const SizedBox.shrink(),
+                    // 使用 AnimatedBuilder 监听动画控制器，实现弹性效果
+                    flexibleSpace: AnimatedBuilder(
+                      animation: Listenable.merge([
+                        _quickActionsController,
+                        _searchController,
+                        _titleController,
+                      ]),
+                      builder: (context, child) {
+                        // 从动画控制器获取值（带弹性曲线）
+                        final quickActionsT = _quickActionsController.value;
+                        final searchT = _searchController.value;
+                        final titleT = _titleController.value;
+
+                        // === 搜索框位移动画计算 ===
+                        // 展开时搜索框的位置
+                        final expandedSearchTop =
+                            statusBarHeight + 12.h + 60.h + 40.h;
+                        final expandedSearchLeft = expandedSearchHPadding;
+                        final expandedSearchWidth =
+                            screenWidth - expandedSearchHPadding * 2;
+
+                        // 折叠时搜索框的位置（垂直居中于 AppBar）
+                        final collapsedSearchTop =
+                            statusBarHeight +
+                            (kToolbarHeight - collapsedSearchHeight) / 2;
+                        final collapsedSearchWidth =
+                            screenWidth - collapsedSearchLeft - actionsWidth;
+
+                        // 插值计算当前位置和尺寸
+                        final searchTop =
+                            collapsedSearchTop +
+                            (expandedSearchTop - collapsedSearchTop) * searchT;
+                        final searchLeft =
+                            collapsedSearchLeft +
+                            (expandedSearchLeft - collapsedSearchLeft) *
+                                searchT;
+                        final searchWidth =
+                            collapsedSearchWidth +
+                            (expandedSearchWidth - collapsedSearchWidth) *
+                                searchT;
+                        final searchHeight =
+                            collapsedSearchHeight +
+                            (expandedSearchHeight - collapsedSearchHeight) *
+                                searchT;
+                        final searchRadius = searchHeight / 2;
+
+                        // === 标题动画 ===
+                        final titleOpacity = titleT;
+                        final titleScale = 0.95 + 0.05 * titleT;
+                        final titleOffset = (1 - titleT) * 8.h;
+
+                        // === 快捷应用动画 ===
+                        final quickActionsOpacity = quickActionsT;
+                        final quickActionsScale = 0.95 + 0.05 * quickActionsT;
+
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            // 页面背景
+                            Positioned.fill(
+                              child: Container(
+                                color: appColors?.scaffoldBackground,
                               ),
+                            ),
+                            // "文件"标题（渐隐 + 微妙上移 + 缩放）
+                            Positioned(
+                              top: statusBarHeight + 12.h - titleOffset,
+                              left: 30.w,
+                              child: Opacity(
+                                opacity: titleOpacity,
+                                child: Transform.scale(
+                                  scale: titleScale,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    '文件',
+                                    style: TextStyle(
+                                      fontSize: 48.sp,
+                                      fontWeight: FontWeight.w700,
+                                      color: appColors?.defaultTextColor,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // 搜索框+快捷应用+工具栏 统一容器
+                            // 整体跟随动画移动，避免元素分离
+                            Positioned(
+                              top: searchTop,
+                              left: 0,
+                              right: 0,
+                              child: Container(
+                                // 统一背景色，确保元素不会分离
+                                color: appColors?.scaffoldBackground,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // 搜索框 - 使用精确的左边距和宽度
+                                    Padding(
+                                      padding: EdgeInsets.only(
+                                        left: searchLeft,
+                                      ),
+                                      child: GestureDetector(
+                                        onTap: () => Navigator.push(
+                                          context,
+                                          FileSearchPage.route(),
+                                        ),
+                                        child: Container(
+                                          width: searchWidth,
+                                          height: searchHeight,
+                                          decoration: BoxDecoration(
+                                            color:
+                                                appColors?.searchBoxBackground,
+                                            borderRadius: BorderRadius.circular(
+                                              searchRadius,
+                                            ),
+                                            border: Border.all(
+                                              color:
+                                                  appColors?.searchBoxBorder ??
+                                                  const Color(0xFF2A2E31),
+                                              width: 1,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              SizedBox(
+                                                width:
+                                                    28.w *
+                                                    (0.9 + searchT * 0.1),
+                                              ),
+                                              SvgPicture.asset(
+                                                'assets/icons/search_icon.svg',
+                                                width:
+                                                    44.r *
+                                                    (0.9 + searchT * 0.1),
+                                                height:
+                                                    44.r *
+                                                    (0.9 + searchT * 0.1),
+                                                colorFilter: ColorFilter.mode(
+                                                  appColors?.searchIconColor ??
+                                                      const Color(0xFF2A2E31),
+                                                  BlendMode.srcIn,
+                                                ),
+                                              ),
+                                              SizedBox(
+                                                width:
+                                                    24.w *
+                                                    (0.9 + searchT * 0.1),
+                                              ),
+                                              Text(
+                                                '搜索文件',
+                                                style: TextStyle(
+                                                  fontSize:
+                                                      32.sp *
+                                                      (0.9 + searchT * 0.1),
+                                                  color: appColors?.hintText,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    // 快捷应用（带渐隐效果）
+                                    ClipRect(
+                                      child: Align(
+                                        alignment: Alignment.topCenter,
+                                        heightFactor: quickActionsT,
+                                        child: Opacity(
+                                          opacity: quickActionsOpacity,
+                                          child: Padding(
+                                            padding: EdgeInsets.only(
+                                              top: 30.h,
+                                              left: 30.w,
+                                              right: 30.w,
+                                            ),
+                                            child: Transform.scale(
+                                              scale: quickActionsScale,
+                                              alignment: Alignment.topCenter,
+                                              child: const QuickActionsBar(),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    // 工具栏
+                                    Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 30.w,
+                                        vertical: 8.h,
+                                      ),
+                                      child: FileControlBar(
+                                        isGridMode: isGridMode,
+                                        onModeChange: (mode) {
+                                          ref
+                                              .read(
+                                                fileBrowserProvider.notifier,
+                                              )
+                                              .setViewMode(mode);
+                                        },
+                                        isSelectionMode: isSelectionMode,
+                                        canSelect: nodes.isNotEmpty,
+                                        onSelectTap: () {
+                                          if (isSelectionMode) {
+                                            _exitSelectionMode();
+                                            return;
+                                          }
+                                          if (nodes.isNotEmpty) {
+                                            _enterSelectionMode(null);
+                                          }
+                                        },
+                                        sortConfig: sortConfig,
+                                        onSortChanged: (config) {
+                                          ref
+                                              .read(
+                                                fileBrowserProvider.notifier,
+                                              )
+                                              .setSortConfig(config);
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    actions: [
+                      AppBarActions(
+                        items: [
+                          AppBarActionItem(
+                            svgAsset: "assets/icons/add_circle_icon.svg",
+                            onTap: _showAddMenu,
+                          ),
+                          AppBarActionItem(
+                            svgAsset: "assets/icons/transmission_icon.svg",
+                            onTap: () {
+                              context.push('/transmission');
+                            },
+                          ),
+                        ],
                       ),
                     ],
                   ),
+                  // 工具栏已移到外层 Stack，这里不再需要 SliverPersistentHeader
+                ];
+              },
+              body: Padding(
+                padding: EdgeInsets.only(
+                  left: 30.w,
+                  right: 30.w,
+                  top: 120.h, // 为工具栏留出空间
                 ),
+                child: isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : RefreshIndicator(
+                        onRefresh: _refreshDirTree,
+                        child: nodes.isEmpty
+                            ? ListView(children: const [_EmptyState()])
+                            : (isGridMode
+                                  ? FileGrid(
+                                      files: nodes,
+                                      onOpen: _openNode,
+                                      isSelectionMode: isSelectionMode,
+                                      selectedIds: selectedIds,
+                                      onSelectionChanged: _toggleNodeSelection,
+                                      onSelectionModeExit: _exitSelectionMode,
+                                      onLongPress: _handleLongPress,
+                                      onMoreTap: _showFileMoreMenu,
+                                    )
+                                  : FileList(
+                                      files: nodes,
+                                      onOpen: _openNode,
+                                      isSelectionMode: isSelectionMode,
+                                      selectedIds: selectedIds,
+                                      onSelectionChanged: _toggleNodeSelection,
+                                      onSelectionModeExit: _exitSelectionMode,
+                                      onLongPress: _handleLongPress,
+                                      onMoreTap: _showFileMoreMenu,
+                                    )),
+                      ),
               ),
             ),
           ),
           SelectionTopBar(
             isSelectionMode: isSelectionMode,
             selectedCount: selectedIds.length,
+            totalCount: nodes.length,
             topPadding: topPadding,
             onCancel: _exitSelectionMode,
             onSelectAll: _selectAll,
@@ -454,7 +808,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
           // ================================================================
           // [DEBUG] 传输进度调试悬浮按钮 - 测试完成后删除此代码块
           // ================================================================
-          _DebugTransferProgressFab(),
+          // _DebugTransferProgressFab(),
         ],
       ),
     );
@@ -642,8 +996,11 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
         final res = await api.getStorageInfo();
         final jb = api.jsonOrNull<Map<String, dynamic>>(res);
         if ((res.statusCode ?? 0) == 200 && jb != null) {
-          storages = ((jb['data'] as List?) ?? const <dynamic>[])
-              .cast<Map<String, dynamic>>();
+          storages = _parseStoragesFromStorageInfoResponse(jb);
+          debugPrint(
+            '[FileManagementPage] _openCreateSheet: getStorageInfo raw=$jb',
+          );
+          _logStorages('_openCreateSheet', storages);
         }
       } catch (e) {
         // 网络请求失败（DioFactory 已统一提示），直接返回
@@ -662,6 +1019,9 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
         if (!mounted) return;
         if (goCreate == true) {
           await context.push('/create_storage_wizard');
+          if (mounted) {
+            await _initStorage();
+          }
         }
         return;
       }
@@ -780,6 +1140,34 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage> {
   }
 }
 
+/// 固定工具栏的 SliverPersistentHeaderDelegate
+class _FileControlBarDelegate extends SliverPersistentHeaderDelegate {
+  final Widget child;
+  final double height;
+
+  _FileControlBarDelegate({required this.child, required this.height});
+
+  @override
+  double get minExtent => height;
+
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return child;
+  }
+
+  @override
+  bool shouldRebuild(covariant _FileControlBarDelegate oldDelegate) {
+    return child != oldDelegate.child || height != oldDelegate.height;
+  }
+}
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState();
 
@@ -817,150 +1205,185 @@ class _EmptyState extends StatelessWidget {
 // ============================================================================
 
 /// 调试用悬浮按钮 - 点击打开传输进度窗口
-class _DebugTransferProgressFab extends ConsumerWidget {
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // 获取屏幕高度，计算垂直居中位置
-    final screenHeight = MediaQuery.of(context).size.height;
-    return Positioned(
-      right: 20.w,
-      top: screenHeight / 2 - 28, // 28 是 mini FAB 的半径
-      child: FloatingActionButton(
-        mini: true,
-        backgroundColor: Colors.orange,
-        onPressed: () => _showDebugProgressDialog(context),
-        child: const Icon(Icons.bug_report, color: Colors.white),
-      ),
-    );
-  }
+// class _DebugTransferProgressFab extends ConsumerWidget {
+//   @override
+//   Widget build(BuildContext context, WidgetRef ref) {
+//     // 获取屏幕高度，计算垂直居中位置
+//     final screenHeight = MediaQuery.of(context).size.height;
+//     return Positioned(
+//       right: 20.w,
+//       top: screenHeight / 2 - 28, // 28 是 mini FAB 的半径
+//       child: FloatingActionButton(
+//         mini: true,
+//         backgroundColor: Colors.orange,
+//         onPressed: () => _showDebugProgressDialog(context),
+//         child: const Icon(Icons.bug_report, color: Colors.white),
+//       ),
+//     );
+//   }
 
-  void _showDebugProgressDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => const _DebugTransferProgressDialog(),
-    );
-  }
-}
+//   void _showDebugProgressDialog(BuildContext context) {
+//     showDialog(
+//       context: context,
+//       builder: (ctx) => const _DebugTransferProgressDialog(),
+//     );
+//   }
+// }
 
-/// 调试用传输进度弹窗
-class _DebugTransferProgressDialog extends ConsumerStatefulWidget {
-  const _DebugTransferProgressDialog();
+// /// 调试用传输进度弹窗
+// class _DebugTransferProgressDialog extends ConsumerStatefulWidget {
+//   const _DebugTransferProgressDialog();
 
-  @override
-  ConsumerState<_DebugTransferProgressDialog> createState() =>
-      _DebugTransferProgressDialogState();
-}
+//   @override
+//   ConsumerState<_DebugTransferProgressDialog> createState() =>
+//       _DebugTransferProgressDialogState();
+// }
 
-class _DebugTransferProgressDialogState
-    extends ConsumerState<_DebugTransferProgressDialog> {
-  String? _lastSessionId;
+// class _DebugTransferProgressDialogState
+//     extends ConsumerState<_DebugTransferProgressDialog> {
+//   String? _lastSessionId;
 
-  @override
-  Widget build(BuildContext context) {
-    final asyncProgress = ref.watch(transferProgressStreamProvider);
+//   @override
+//   Widget build(BuildContext context) {
+//     final asyncProgress = ref.watch(transferProgressStreamProvider);
 
-    return AlertDialog(
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.bug_report, color: Colors.orange, size: 20),
-          const SizedBox(width: 8),
-          const Flexible(
-            child: Text('[DEBUG] 传输进度', style: TextStyle(fontSize: 16)),
-          ),
-        ],
-      ),
-      contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 280, maxHeight: 200),
-        child: asyncProgress.when(
-          data: (msg) {
-            // 检测新消息，如果 sessionId 变化则重置
-            if (_lastSessionId != null && _lastSessionId != msg.sessionId) {
-              debugPrint('[DEBUG] 新传输会话: ${msg.sessionId}');
-            }
-            _lastSessionId = msg.sessionId;
+//     return AlertDialog(
+//       title: Row(
+//         mainAxisSize: MainAxisSize.min,
+//         children: [
+//           const Icon(Icons.bug_report, color: Colors.orange, size: 20),
+//           const SizedBox(width: 8),
+//           const Flexible(
+//             child: Text('[DEBUG] 传输进度', style: TextStyle(fontSize: 16)),
+//           ),
+//         ],
+//       ),
+//       contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+//       content: ConstrainedBox(
+//         constraints: const BoxConstraints(maxWidth: 280, maxHeight: 200),
+//         child: asyncProgress.when(
+//           data: (msg) {
+//             // 检测新消息，如果 sessionId 变化则重置
+//             if (_lastSessionId != null && _lastSessionId != msg.sessionId) {
+//               debugPrint('[DEBUG] 新传输会话: ${msg.sessionId}');
+//             }
+//             _lastSessionId = msg.sessionId;
 
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'ID: ${msg.sessionId.length > 20 ? '${msg.sessionId.substring(0, 20)}...' : msg.sessionId}',
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '状态: ${msg.statusRaw}',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '进度: ${msg.progress.toInt()}%',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: msg.progress / 100,
-                    backgroundColor: Colors.grey[300],
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      msg.isCompleted
-                          ? Colors.green
-                          : msg.isFailed
-                          ? Colors.red
-                          : Colors.blue,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '速度: ${(msg.speed / 1024).toStringAsFixed(1)} KB/s',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ),
-            );
-          },
-          error: (e, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error, color: Colors.red, size: 36),
-              const SizedBox(height: 8),
-              Text(
-                '错误: $e',
-                style: const TextStyle(color: Colors.red, fontSize: 12),
-              ),
-            ],
-          ),
-          loading: () => const Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              SizedBox(height: 12),
-              Text('等待传输消息...', style: TextStyle(fontSize: 13)),
-              SizedBox(height: 4),
-              Text(
-                '上传文件后会显示进度',
-                style: TextStyle(fontSize: 11, color: Colors.grey),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
-        ),
-      ],
-    );
-  }
-}
+//             return SingleChildScrollView(
+//               child: Column(
+//                 mainAxisSize: MainAxisSize.min,
+//                 crossAxisAlignment: CrossAxisAlignment.start,
+//                 children: [
+//                   Text(
+//                     'ID: ${msg.sessionId.length > 20 ? '${msg.sessionId.substring(0, 20)}...' : msg.sessionId}',
+//                     style: const TextStyle(fontSize: 11, color: Colors.grey),
+//                   ),
+//                   const SizedBox(height: 6),
+//                   Text(
+//                     '状态: ${msg.statusRaw}',
+//                     style: const TextStyle(fontSize: 13),
+//                   ),
+//                   const SizedBox(height: 6),
+//                   Text(
+//                     '进度: ${msg.progress.toInt()}%',
+//                     style: const TextStyle(fontSize: 13),
+//                   ),
+//                   const SizedBox(height: 6),
+//                   LinearProgressIndicator(
+//                     value: msg.progress / 100,
+//                     backgroundColor: Colors.grey[300],
+//                     valueColor: AlwaysStoppedAnimation<Color>(
+//                       msg.isCompleted
+//                           ? Colors.green
+//                           : msg.isFailed
+//                           ? Colors.red
+//                           : Colors.blue,
+//                     ),
+//                   ),
+//                   const SizedBox(height: 6),
+//                   Text(
+//                     '速度: ${(msg.speed / 1024).toStringAsFixed(1)} KB/s',
+//                     style: const TextStyle(fontSize: 11),
+//                   ),
+//                 ],
+//               ),
+//             );
+//           },
+//           error: (e, _) => Column(
+//             mainAxisSize: MainAxisSize.min,
+//             children: [
+//               const Icon(Icons.error, color: Colors.red, size: 36),
+//               const SizedBox(height: 8),
+//               Text(
+//                 '错误: $e',
+//                 style: const TextStyle(color: Colors.red, fontSize: 12),
+//               ),
+//             ],
+//           ),
+//           loading: () => const Column(
+//             mainAxisSize: MainAxisSize.min,
+//             children: [
+//               SizedBox(
+//                 width: 24,
+//                 height: 24,
+//                 child: CircularProgressIndicator(strokeWidth: 2),
+//               ),
+//               SizedBox(height: 12),
+//               Text('等待传输消息...', style: TextStyle(fontSize: 13)),
+//               SizedBox(height: 4),
+//               Text(
+//                 '上传文件后会显示进度',
+//                 style: TextStyle(fontSize: 11, color: Colors.grey),
+//               ),
+//             ],
+//           ),
+//         ),
+//       ),
+//       actions: [
+//         TextButton(
+//           onPressed: () => Navigator.of(context).pop(),
+//           child: const Text('关闭'),
+//         ),
+//       ],
+//     );
+//   }
+// }
 
 // ============================================================================
 // [DEBUG] 传输进度调试组件结束
 // ============================================================================
+
+// ============================================================================
+// 自定义弹性曲线 - 模拟 iOS 的弹性动画效果
+// ============================================================================
+
+/// 弹性曲线，模拟弹簧物理效果
+/// [damping] 阻尼系数，越大弹性越小（回弹越少）
+/// [stiffness] 刚度系数，越大弹簧越硬（动画越快）
+class _SpringCurve extends Curve {
+  final double damping;
+  final double stiffness;
+
+  const _SpringCurve({this.damping = 15, this.stiffness = 100});
+
+  @override
+  double transformInternal(double t) {
+    // 添加轻微过冲效果（iOS 风格）
+    if (t < 0.6) {
+      // 快速上升阶段
+      return Curves.easeOutCubic.transform(t / 0.6) * 1.08;
+    } else if (t < 0.75) {
+      // 过冲阶段
+      final overshootT = (t - 0.6) / 0.15;
+      return 1.08 - 0.06 * Curves.easeInOutSine.transform(overshootT);
+    } else if (t < 0.9) {
+      // 回弹阶段
+      final bounceT = (t - 0.75) / 0.15;
+      return 1.02 + 0.02 * Curves.easeInOutSine.transform(bounceT);
+    } else {
+      // 稳定阶段
+      final settleT = (t - 0.9) / 0.1;
+      return 1.04 - 0.04 * Curves.easeOutCubic.transform(settleT);
+    }
+  }
+}

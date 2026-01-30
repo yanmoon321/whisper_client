@@ -4,16 +4,27 @@ import '../../../../core/theme/app_colors.dart';
 
 /// 话题标签栏组件
 ///
-/// 满足需求:
-/// - 7.3: 显示话题标签按钮
-/// - 7.4: 点击插入#到内容区光标位置
-/// - 7.5: 用户输入话题文本创建完整标签
+/// 功能：
+/// - 显示正文中已有的标签（蓝框 + 删除按钮）
+/// - 显示推荐话题（灰框，点击添加到正文）
+/// - 新建按钮（点击在正文末尾插入 # 并聚焦）
+///
+/// 标签状态完全由正文内容决定（单一数据源）
 class TopicTagBar extends StatelessWidget {
-  /// 建议的话题列表
+  /// 推荐的话题列表（从后端获取）
   final List<String> suggestedTopics;
 
-  /// 点击话题回调
-  final Function(String) onTopicTap;
+  /// 正文中已有的标签列表（实时解析）
+  final List<String> contentTags;
+
+  /// 点击推荐话题回调（插入到正文）
+  final Function(String) onTagSelected;
+
+  /// 删除标签回调（从正文移除）
+  final Function(String) onTagRemoved;
+
+  /// 点击新建按钮回调（在正文插入 # 并聚焦）
+  final VoidCallback onNewTagTap;
 
   /// 是否正在加载话题
   final bool isLoading;
@@ -21,18 +32,22 @@ class TopicTagBar extends StatelessWidget {
   const TopicTagBar({
     super.key,
     required this.suggestedTopics,
-    required this.onTopicTap,
+    required this.contentTags,
+    required this.onTagSelected,
+    required this.onTagRemoved,
+    required this.onNewTagTap,
     this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
+    final fixedHeight = 60.h;
 
     // 如果正在加载，显示加载指示器
     if (isLoading) {
       return SizedBox(
-        height: 60.h,
+        height: fixedHeight,
         child: Center(
           child: SizedBox(
             width: 24.r,
@@ -46,35 +61,90 @@ class TopicTagBar extends StatelessWidget {
       );
     }
 
-    // 如果没有话题，不显示
-    if (suggestedTopics.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    // 设计图样式：横向滚动的标签列表，无标题
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: suggestedTopics.map((topic) {
-          return Padding(
-            padding: EdgeInsets.only(right: 16.w),
-            child: _buildTopicChip(context, appColors, topic),
-          );
-        }).toList(),
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: fixedHeight),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            // 1. 已选标签（正文中存在的，蓝框 + 删除按钮）
+            ...contentTags.map((tag) {
+              return Padding(
+                padding: EdgeInsets.only(right: 12.w),
+                child: _buildSelectedChip(context, appColors, tag),
+              );
+            }),
+            // 2. 新建按钮
+            _buildAddButton(context, appColors),
+            // 3. 推荐标签（过滤掉已在正文中的）
+            ...suggestedTopics.where((t) => !contentTags.contains(t)).map((
+              topic,
+            ) {
+              return Padding(
+                padding: EdgeInsets.only(right: 12.w),
+                child: _buildSuggestedChip(context, appColors, topic),
+              );
+            }),
+          ],
+        ),
       ),
     );
   }
 
-  /// 构建话题标签
-  Widget _buildTopicChip(
+  /// 构建已选标签（蓝框 + 删除按钮）
+  Widget _buildSelectedChip(
+    BuildContext context,
+    AppColors? appColors,
+    String tag,
+  ) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+      decoration: BoxDecoration(
+        color:
+            appColors?.primaryBlue?.withValues(alpha: 0.1) ??
+            Colors.blue.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(32.r),
+        border: Border.all(
+          color: appColors?.primaryBlue ?? Colors.blue,
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '#',
+            style: TextStyle(
+              fontSize: 26.sp,
+              fontWeight: FontWeight.w600,
+              color: appColors?.primaryBlue,
+            ),
+          ),
+          SizedBox(width: 4.w),
+          Text(
+            tag,
+            style: TextStyle(fontSize: 26.sp, color: appColors?.primaryBlue),
+          ),
+          SizedBox(width: 8.w),
+          GestureDetector(
+            onTap: () => onTagRemoved(tag),
+            child: Icon(Icons.close, size: 28.r, color: appColors?.primaryBlue),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 构建推荐标签（灰框）
+  Widget _buildSuggestedChip(
     BuildContext context,
     AppColors? appColors,
     String topic,
   ) {
     return GestureDetector(
-      onTap: () => onTopicTap(topic),
+      onTap: () => onTagSelected(topic),
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
+        padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
         decoration: BoxDecoration(
           color: appColors?.cardBackground ?? Colors.grey[100],
           borderRadius: BorderRadius.circular(32.r),
@@ -88,16 +158,16 @@ class TopicTagBar extends StatelessWidget {
             Text(
               '#',
               style: TextStyle(
-                fontSize: 28.sp,
+                fontSize: 26.sp,
                 fontWeight: FontWeight.w600,
-                color: appColors?.primaryBlue,
+                color: appColors?.hintText,
               ),
             ),
             SizedBox(width: 4.w),
             Text(
               topic,
               style: TextStyle(
-                fontSize: 28.sp,
+                fontSize: 26.sp,
                 color: appColors?.defaultTextColor,
               ),
             ),
@@ -106,95 +176,36 @@ class TopicTagBar extends StatelessWidget {
       ),
     );
   }
-}
 
-/// 话题输入对话框
-/// 用于用户自定义输入话题
-class TopicInputDialog extends StatefulWidget {
-  const TopicInputDialog({super.key});
-
-  /// 显示话题输入对话框
-  static Future<String?> show(BuildContext context) {
-    return showDialog<String>(
-      context: context,
-      builder: (context) => const TopicInputDialog(),
-    );
-  }
-
-  @override
-  State<TopicInputDialog> createState() => _TopicInputDialogState();
-}
-
-class _TopicInputDialogState extends State<TopicInputDialog> {
-  final TextEditingController _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final appColors = AppColors.of(context);
-
-    return AlertDialog(
-      title: Text(
-        '添加话题',
-        style: TextStyle(
-          fontSize: 36.sp,
-          fontWeight: FontWeight.w600,
-          color: appColors?.defaultTextColor,
-        ),
-      ),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          hintText: '输入话题名称',
-          hintStyle: TextStyle(color: appColors?.hintText),
-          prefixText: '# ',
-          prefixStyle: TextStyle(
-            color: appColors?.primaryBlue,
-            fontWeight: FontWeight.w600,
-          ),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16.r)),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16.r),
-            borderSide: BorderSide(
-              color: appColors?.primaryBlue ?? Colors.blue,
-              width: 4,
+  /// 构建新建按钮
+  Widget _buildAddButton(BuildContext context, AppColors? appColors) {
+    return Padding(
+      padding: EdgeInsets.only(right: 12.w),
+      child: GestureDetector(
+        onTap: onNewTagTap,
+        child: Container(
+          padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
+          decoration: BoxDecoration(
+            color: appColors?.cardBackground ?? Colors.grey[100],
+            borderRadius: BorderRadius.circular(32.r),
+            border: Border.all(
+              color: appColors?.dividerColor ?? Colors.grey[300]!,
+              style: BorderStyle.solid,
             ),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, size: 28.r, color: appColors?.hintText),
+              SizedBox(width: 4.w),
+              Text(
+                '新建',
+                style: TextStyle(fontSize: 26.sp, color: appColors?.hintText),
+              ),
+            ],
+          ),
         ),
-        onSubmitted: (value) {
-          if (value.trim().isNotEmpty) {
-            Navigator.pop(context, value.trim());
-          }
-        },
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(
-            '取消',
-            style: TextStyle(color: appColors?.explainTextColor),
-          ),
-        ),
-        ElevatedButton(
-          onPressed: () {
-            final value = _controller.text.trim();
-            if (value.isNotEmpty) {
-              Navigator.pop(context, value);
-            }
-          },
-          style: ElevatedButton.styleFrom(
-            backgroundColor: appColors?.primaryBlue,
-            foregroundColor: Colors.white,
-          ),
-          child: const Text('确定'),
-        ),
-      ],
     );
   }
 }

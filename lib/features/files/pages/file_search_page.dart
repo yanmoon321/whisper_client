@@ -188,7 +188,8 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
     _focusNode.unfocus();
 
     final path = node.path;
-    final parentPath = _getParentPath(path);
+    // 文件夹：直接进入该文件夹；文件：进入其父目录
+    final targetPath = node.isDirectory ? path : _getParentPath(path);
 
     final repository = ref.read(fileRepositoryProvider);
     final volumes = repository.getStorageVolumes();
@@ -207,7 +208,7 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
         FolderBrowserPage(
           storageName: storageName,
           storageUuid: storageUuid,
-          initialPath: parentPath.isEmpty ? '/' : parentPath,
+          initialPath: targetPath.isEmpty ? '/' : targetPath,
           rootLabel: '文件',
         ),
       ),
@@ -253,8 +254,8 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
         child: Padding(
           padding: EdgeInsets.all(8.r),
           child: Icon(
-            Icons.arrow_back_ios,
-            size: 40.r,
+            Icons.arrow_back_ios_new,
+            size: 46.r,
             color: appColors?.iconColor ?? Colors.black87,
           ),
         ),
@@ -269,7 +270,7 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
         height: 96.h,
         decoration: BoxDecoration(
           color: appColors?.searchBoxBackground ?? Colors.white,
-          borderRadius: BorderRadius.circular(16.r),
+          borderRadius: BorderRadius.circular(48.r),
           border: Border.all(
             color: appColors?.searchBoxBorder ?? const Color(0xFF2A2E31),
             width: 1,

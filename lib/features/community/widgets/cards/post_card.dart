@@ -2,11 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../../../core/providers/auth_provider.dart';
 import '../../../../core/providers/connection_provider.dart';
 import '../../../../core/services/image/image_cache_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/nas_path_utils.dart';
+import '../../../../core/widgets/common/app_avatar.dart';
 import '../../../../core/widgets/common/nas_cached_image.dart';
 import '../../../files/utils/file_format_utils.dart';
 import '../../models/post.dart';
@@ -162,7 +163,12 @@ class _PostCardState extends ConsumerState<PostCard> {
             children: [
               _buildCoverImage(context, appColors),
               Padding(
-                padding: EdgeInsets.all(16.w),
+                padding: EdgeInsets.only(
+                  left: 20.w,
+                  top: 20.h,
+                  right: 20.w,
+                  bottom: 26.h,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -311,13 +317,13 @@ class _PostCardState extends ConsumerState<PostCard> {
     return Row(
       children: [
         // 文件图标
-        Icon(iconData, size: 28.r, color: iconColor),
+        Icon(iconData, size: 24.r, color: iconColor),
         SizedBox(width: 8.w),
         // 文件名
         Expanded(
           child: Text(
             attachment.name,
-            style: TextStyle(fontSize: 22.sp, color: appColors?.hintText),
+            style: TextStyle(fontSize: 20.sp, color: appColors?.hintText),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -365,59 +371,34 @@ class _PostCardState extends ConsumerState<PostCard> {
 
   /// 构建统计信息（作者头像 + 用户名 + 浏览量）
   Widget _buildStats(AppColors? appColors) {
-    final statsColor = appColors?.hintText ?? const Color(0xFF86909C);
+    final statsColor =
+        appColors?.hintText ?? const Color.fromARGB(255, 169, 200, 237);
+    final authUsername = ref.watch(authProvider.select((s) => s.username));
+    final authNickname = ref.watch(authProvider.select((s) => s.nickname));
+    final authAvatarPath = ref.watch(authProvider.select((s) => s.avatarPath));
+    final isMe =
+        authUsername != null && authUsername == widget.post.postUsername;
+    final resolvedAvatar = isMe ? authAvatarPath : widget.post.authorAvatar;
+    final resolvedName = isMe
+        ? ((authNickname?.trim().isNotEmpty == true)
+              ? authNickname!.trim()
+              : widget.post.postUsername)
+        : widget.post.postUsername;
 
     return Row(
       children: [
         // 作者头像
         GestureDetector(
           onTap: widget.onAuthorTap,
-          child: ClipOval(
-            child: SizedBox(
-              width: 34.r,
-              height: 34.r,
-              child:
-                  widget.post.authorAvatar != null &&
-                      widget.post.authorAvatar!.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: widget.post.authorAvatar!,
-                      fit: BoxFit.cover,
-                      memCacheWidth: 72,
-                      memCacheHeight: 72,
-                      placeholder: (context, url) => Container(
-                        color: appColors?.cardBackground,
-                        child: Icon(
-                          Icons.person,
-                          size: 20.r,
-                          color: appColors?.secondaryIconColor,
-                        ),
-                      ),
-                      errorWidget: (context, url, error) => Container(
-                        color: appColors?.cardBackground,
-                        child: Icon(
-                          Icons.person,
-                          size: 20.r,
-                          color: appColors?.secondaryIconColor,
-                        ),
-                      ),
-                    )
-                  : Container(
-                      color: appColors?.cardBackground,
-                      child: Icon(
-                        Icons.person,
-                        size: 18.r,
-                        color: appColors?.secondaryIconColor,
-                      ),
-                    ),
-            ),
-          ),
+          child: AppAvatar(avatar: resolvedAvatar, size: 34.r),
         ),
         SizedBox(width: 12.w),
         // 用户名
         Expanded(
           child: Text(
-            widget.post.postUsername,
-            style: TextStyle(fontSize: 20.sp, color: statsColor),
+            resolvedName,
+            style: TextStyle(fontSize: 24.sp, color: statsColor),
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -425,11 +406,11 @@ class _PostCardState extends ConsumerState<PostCard> {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.visibility_outlined, size: 26.sp, color: statsColor),
+            Icon(Icons.visibility_outlined, size: 34.sp, color: statsColor),
             SizedBox(width: 6.w),
             Text(
               _formatCount(widget.post.views),
-              style: TextStyle(fontSize: 20.sp, color: statsColor),
+              style: TextStyle(fontSize: 24.sp, color: statsColor),
             ),
           ],
         ),

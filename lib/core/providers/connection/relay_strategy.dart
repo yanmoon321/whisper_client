@@ -12,6 +12,7 @@ import '../../services/nas/nas_api.dart';
 import '../../services/network/dio_factory.dart';
 import 'connection_strategy.dart';
 import 'network_context.dart';
+import 'path_metrics.dart';
 
 /// 中继流验证结果
 /// 用于区分不同的验证失败原因
@@ -158,6 +159,31 @@ class RelayStrategy implements ConnectionStrategy {
     return StrategyResult.success(baseUrl: baseUrl, hostHeader: hostHeader);
   }
 
+  /// 作为备用路径确保中继已连接（不切换 HTTP BaseUrl）
+  /// 用于在 LAN 为主路径时，后台保持 Relay 热备
+  Future<bool> ensureConnectedAsBackup({bool forceReconnect = false}) async {
+    try {
+      final peerId = _nasPeerId ?? await _storage.read(key: _kNasPeerIdKey);
+      final targetPeerId = peerId ?? NasBridge.defaultNasPeerId;
+      if (targetPeerId.isEmpty) {
+        return false;
+      }
+      await NasBridge.startProxy(proxyPort: NasBridge.proxyPort);
+      final result = await NasBridge.connectToRelay(
+        targetPeerId,
+        relayAddr: null,
+        forceReconnect: forceReconnect,
+      );
+      if (!result.success) {
+        return false;
+      }
+      _isConnected = true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<bool> verify() async {
     debugPrint('[RelayStrategy] verify() 开始...');
@@ -167,11 +193,14 @@ class RelayStrategy implements ConnectionStrategy {
       return false;
     }
 
+    final sw = Stopwatch()..start();
     final libp2pConnected = await NasBridge.isConnectedToTarget();
     debugPrint('[RelayStrategy] libp2p 连接状态: $libp2pConnected');
 
     if (!libp2pConnected) {
       debugPrint('[RelayStrategy] libp2p 连接已断开');
+      sw.stop();
+      pathMetrics.recordVerifyMs('relay', sw.elapsedMilliseconds);
       return false;
     }
 
@@ -181,10 +210,14 @@ class RelayStrategy implements ConnectionStrategy {
       debugPrint(
         '[RelayStrategy] verify() 失败: reason=${verifyResult.reason}, detail=${verifyResult.detail}',
       );
+      sw.stop();
+      pathMetrics.recordVerifyMs('relay', sw.elapsedMilliseconds);
       return false;
     }
 
     debugPrint('[RelayStrategy] verify() 成功');
+    sw.stop();
+    pathMetrics.recordVerifyMs('relay', sw.elapsedMilliseconds);
     return true;
   }
 

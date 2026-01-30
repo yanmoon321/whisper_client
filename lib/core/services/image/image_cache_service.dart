@@ -3,10 +3,12 @@
 // 管理 NAS 图片的内存缓存和文件缓存，支持 LRU 淘汰和 TTL 过期
 // Requirements: 2.4, 3.1, 4.1, 5.1, 5.2, 5.3, 5.5, 6.3, 6.4
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'file_cache_manager.dart';
@@ -154,6 +156,13 @@ class _CacheStats {
 ///
 /// Requirements: 2.4, 3.1, 4.1
 class ImageCacheService {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   /// 单例实例
   static ImageCacheService? _instance;
 
@@ -187,7 +196,7 @@ class ImageCacheService {
     ImageCacheConfig? config,
   }) async {
     if (_instance != null) {
-      debugPrint('[ImageCacheService] 已初始化，跳过重复初始化');
+      _log('[ImageCacheService] 已初始化，跳过重复初始化');
       return;
     }
 
@@ -195,7 +204,7 @@ class ImageCacheService {
     await service._initialize();
     _instance = service;
 
-    debugPrint('[ImageCacheService] 初始化完成');
+    _log('[ImageCacheService] 初始化完成');
   }
 
   /// 重置单例（仅用于测试）
@@ -243,26 +252,34 @@ class ImageCacheService {
   /// 调试模式：禁用缓存（设为 true 时每次都重新下载）
   static bool debugDisableCache = false;
 
+  /// 原图缓存事件流控制器
+  ///
+  /// 当原图缓存成功时发出事件，通知监听者（如 NasCachedImage）
+  /// 事件内容为缓存 key（不含 :thumbnail 后缀）
+  final StreamController<String> _originalCachedController =
+      StreamController<String>.broadcast();
+
+  /// 原图缓存事件流
+  ///
+  /// 监听此流可在原图缓存成功时收到通知
+  /// 用于实现全屏查看器加载原图后，轮播图实时切换到原图
+  Stream<String> get onOriginalCached => _originalCachedController.stream;
+
   // === 公开 API ===
 
   /// 获取当前配置
   ImageCacheConfig get config => _config;
 
-  /// 更新缓存策略
-  ///
-  /// 网络模式切换时调用，应用新的配置
   /// 不会使现有缓存失效，仅影响后续操作
   ///
   /// Requirements: 8.5
   void updateConfig(ImageCacheConfig config) {
-    debugPrint('[ImageCacheService] 更新配置: $config');
+    _log('[ImageCacheService] 更新配置: $config');
 
     // 如果并发数变化，重建预取队列
     if (config.prefetchConcurrency != _config.prefetchConcurrency) {
       _prefetchQueue = PrefetchQueue(concurrency: config.prefetchConcurrency);
-      debugPrint(
-        '[ImageCacheService] 重建预取队列，并发数: ${config.prefetchConcurrency}',
-      );
+      _log('[ImageCacheService] 重建预取队列，并发数: ${config.prefetchConcurrency}');
     }
 
     _config = config;
@@ -307,7 +324,7 @@ class ImageCacheService {
   }) async {
     // 调试模式：跳过缓存
     if (debugDisableCache) {
-      debugPrint('[ImageCacheService] 调试模式：跳过缓存，重新下载 $key');
+      _log('[ImageCacheService] 调试模式：跳过缓存，重新下载 $key');
       return _downloadAndCache(key, thumbnail, downloader);
     }
 
@@ -403,7 +420,7 @@ class ImageCacheService {
   }) async {
     if (keys.isEmpty) return;
 
-    debugPrint('[ImageCacheService] 开始预取 ${keys.length} 个图片');
+    _log('[ImageCacheService] 开始预取 ${keys.length} 个图片');
 
     await _prefetchQueue.enqueue(
       keys: keys,
@@ -413,7 +430,7 @@ class ImageCacheService {
       config: _config,
     );
 
-    debugPrint('[ImageCacheService] 预取完成');
+    _log('[ImageCacheService] 预取完成');
   }
 
   /// 取消预取任务
@@ -422,6 +439,11 @@ class ImageCacheService {
   /// [thumbnail] 是否为缩略图
   void cancelPrefetch(String key, {bool thumbnail = true}) {
     _prefetchQueue.cancel(key, thumbnail);
+  }
+
+  void cancelPrefetchBatch(List<String> keys, {bool thumbnail = true}) {
+    if (keys.isEmpty) return;
+    _prefetchQueue.cancelAll(keys, thumbnail);
   }
 
   /// 取消所有预取任务
@@ -443,7 +465,7 @@ class ImageCacheService {
     // 重置统计
     _stats.reset();
 
-    debugPrint('[ImageCacheService] 缓存已清除');
+    _log('[ImageCacheService] 缓存已清除');
   }
 
   /// 获取缓存大小（字节）
@@ -467,17 +489,36 @@ class ImageCacheService {
     // 初始化文件缓存管理器
     _fileCache = FileCacheManager(store: _store, cacheDir: _cacheDir);
 
+    _applyFlutterImageCacheLimits();
+
     // 初始化预取队列
     _prefetchQueue = PrefetchQueue(concurrency: _config.prefetchConcurrency);
 
     // 同步索引与文件系统
     final cleanedCount = await _fileCache.syncIndex();
     if (cleanedCount > 0) {
-      debugPrint('[ImageCacheService] 清理了 $cleanedCount 个孤立索引');
+      _log('[ImageCacheService] 清理了 $cleanedCount 个孤立索引');
     }
 
     // 清理旧版本缓存
     await _cleanupOldVersions();
+  }
+
+  void _applyFlutterImageCacheLimits() {
+    final decodedMaxBytes = (_config.maxMemoryBytes * 2).clamp(
+      64 * 1024 * 1024,
+      256 * 1024 * 1024,
+    );
+    final decodedMaxEntries = (_config.maxMemoryEntries * 2).clamp(300, 2000);
+
+    PaintingBinding.instance.imageCache.maximumSizeBytes = decodedMaxBytes;
+    PaintingBinding.instance.imageCache.maximumSize = decodedMaxEntries;
+
+    _log(
+      '[ImageCacheService] Flutter ImageCache 限制: '
+      'maxBytes=${(decodedMaxBytes / 1024 / 1024).toStringAsFixed(0)}MB, '
+      'maxEntries=$decodedMaxEntries',
+    );
   }
 
   /// 初始化缓存目录
@@ -507,7 +548,7 @@ class ImageCacheService {
       final currentVersion = ImageCacheConfig.cacheVersion;
       final cleanedDirs = <String>[];
 
-      debugPrint('[ImageCacheService] 开始检测旧版本缓存，当前版本: v$currentVersion');
+      _log('[ImageCacheService] 开始检测旧版本缓存，当前版本: v$currentVersion');
 
       await for (final entity in appDir.list()) {
         if (entity is Directory) {
@@ -515,13 +556,13 @@ class ImageCacheService {
           final shouldClean = _shouldCleanDirectory(name, currentVersion);
 
           if (shouldClean) {
-            debugPrint('[ImageCacheService] 发现旧版本缓存目录: $name');
+            _log('[ImageCacheService] 发现旧版本缓存目录: $name');
             try {
               await entity.delete(recursive: true);
               cleanedDirs.add(name);
-              debugPrint('[ImageCacheService] 已清理旧版本缓存目录: $name');
+              _log('[ImageCacheService] 已清理旧版本缓存目录: $name');
             } catch (e) {
-              debugPrint('[ImageCacheService] 清理目录失败 $name: $e');
+              _log('[ImageCacheService] 清理目录失败 $name: $e');
             }
           }
         }
@@ -529,15 +570,15 @@ class ImageCacheService {
 
       // 记录清理结果
       if (cleanedDirs.isNotEmpty) {
-        debugPrint(
+        _log(
           '[ImageCacheService] 缓存版本迁移完成，'
           '清理了 ${cleanedDirs.length} 个旧版本目录: $cleanedDirs',
         );
       } else {
-        debugPrint('[ImageCacheService] 无旧版本缓存需要清理');
+        _log('[ImageCacheService] 无旧版本缓存需要清理');
       }
     } catch (e) {
-      debugPrint('[ImageCacheService] 清理旧版本缓存失败: $e');
+      _log('[ImageCacheService] 清理旧版本缓存失败: $e');
     }
   }
 
@@ -591,7 +632,7 @@ class ImageCacheService {
 
       return _FileCacheResult(data: data, isExpired: isExpired);
     } catch (e) {
-      debugPrint('[ImageCacheService] 读取文件缓存失败: $e');
+      _log('[ImageCacheService] 读取文件缓存失败: $e');
       return null;
     }
   }
@@ -609,7 +650,7 @@ class ImageCacheService {
     if (_pendingRefreshes.contains(cacheKey)) return;
     _pendingRefreshes.add(cacheKey);
 
-    debugPrint('[ImageCacheService] 后台刷新过期缓存: $cacheKey');
+    _log('[ImageCacheService] 后台刷新过期缓存: $cacheKey');
 
     // 异步刷新，不阻塞当前请求
     Future(() async {
@@ -628,16 +669,19 @@ class ImageCacheService {
           _memoryCache.put(cacheKey, bytes, _config);
 
           // 触发文件缓存淘汰
-          final evicted = await _fileCache.evictIfNeeded(_config.maxDiskBytes);
+          final evicted = await _fileCache.evictIfNeeded(
+            _config.maxDiskBytes,
+            protectedKeys: {cacheKey},
+          );
           if (evicted > 0) {
             _stats.recordFileEviction(evicted);
           }
 
           _stats.recordDownload(bytes.length, duration);
-          debugPrint('[ImageCacheService] 后台刷新完成: $cacheKey');
+          _log('[ImageCacheService] 后台刷新完成: $cacheKey');
         }
       } catch (e) {
-        debugPrint('[ImageCacheService] 后台刷新失败: $cacheKey, $e');
+        _log('[ImageCacheService] 后台刷新失败: $cacheKey, $e');
       } finally {
         _pendingRefreshes.remove(cacheKey);
       }
@@ -670,18 +714,35 @@ class ImageCacheService {
       _memoryCache.put(cacheKey, bytes, _config);
 
       // 触发文件缓存淘汰
-      final evicted = await _fileCache.evictIfNeeded(_config.maxDiskBytes);
+      final evicted = await _fileCache.evictIfNeeded(
+        _config.maxDiskBytes,
+        protectedKeys: {cacheKey},
+      );
       if (evicted > 0) {
         _stats.recordFileEviction(evicted);
-        debugPrint('[ImageCacheService] 淘汰了 $evicted 个文件缓存条目');
+        _log('[ImageCacheService] 淘汰了 $evicted 个文件缓存条目');
+      }
+      if (bytes.length > _config.maxDiskBytes) {
+        _log(
+          '[ImageCacheService] 警告：单文件大小超过磁盘上限，'
+          '可能导致总缓存超过限制：key=$cacheKey '
+          'size=${(bytes.length / 1024 / 1024).toStringAsFixed(2)}MB '
+          'limit=${(_config.maxDiskBytes / 1024 / 1024).toStringAsFixed(0)}MB',
+        );
       }
 
       // 记录统计
       _stats.recordDownload(bytes.length, duration);
 
+      // 如果是原图，发出事件通知
+      if (!thumbnail) {
+        _log('[ImageCacheService] 原图缓存成功，发出通知: $key');
+        _originalCachedController.add(key);
+      }
+
       return bytes;
     } catch (e) {
-      debugPrint('[ImageCacheService] 下载图片失败: $e');
+      _log('[ImageCacheService] 下载图片失败: $e');
       return null;
     }
   }
@@ -691,9 +752,9 @@ class ImageCacheService {
     final sizeKB = (bytes.length / 1024).toStringAsFixed(2);
     final sizeMB = (bytes.length / 1024 / 1024).toStringAsFixed(2);
 
-    debugPrint('[ImageCacheService] 下载图片成功: $key');
-    debugPrint('  文件大小: ${bytes.length} bytes ($sizeKB KB / $sizeMB MB)');
-    debugPrint('  缩略图: $thumbnail');
+    _log('[ImageCacheService] 下载图片成功: $key');
+    _log('  文件大小: ${bytes.length} bytes ($sizeKB KB / $sizeMB MB)');
+    _log('  缩略图: $thumbnail');
 
     // 解码图片获取像素尺寸（异步，不阻塞）
     _logImageDimensions(bytes);
@@ -706,15 +767,15 @@ class ImageCacheService {
       final frame = await codec.getNextFrame();
       final image = frame.image;
 
-      debugPrint('  图片尺寸: ${image.width} x ${image.height} 像素');
-      debugPrint(
+      _log('  图片尺寸: ${image.width} x ${image.height} 像素');
+      _log(
         '  总像素数: ${image.width * image.height} '
         '(${((image.width * image.height) / 1000000).toStringAsFixed(2)} MP)',
       );
 
       image.dispose();
     } catch (e) {
-      debugPrint('  无法解析图片尺寸: $e');
+      _log('  无法解析图片尺寸: $e');
     }
   }
 }

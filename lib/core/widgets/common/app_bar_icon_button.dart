@@ -58,7 +58,39 @@ class AppBarActions extends StatelessWidget {
   }
 }
 
-/// 单个图标按钮（内部使用）
+class CommonBackButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  final Color? color;
+  final double? size;
+  final EdgeInsetsGeometry? padding;
+
+  const CommonBackButton({
+    super.key,
+    required this.onPressed,
+    this.color,
+    this.size,
+    this.padding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = AppColors.of(context);
+    final resolvedSize = size ?? 46.r;
+    final resolvedColor = color ?? appColors?.iconColor ?? Colors.black;
+
+    return IconButton(
+      padding: padding ?? EdgeInsets.zero,
+      iconSize: resolvedSize,
+      icon: Icon(
+        Icons.arrow_back_ios_new,
+        size: resolvedSize,
+        color: resolvedColor,
+      ),
+      onPressed: onPressed,
+    );
+  }
+}
+
 class _AppBarIconButton extends StatefulWidget {
   final String? svgAsset;
   final IconData? icon;

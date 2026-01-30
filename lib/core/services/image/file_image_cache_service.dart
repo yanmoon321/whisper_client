@@ -24,6 +24,13 @@ class _FileCacheResult {
 /// 独立于社区图片缓存，管理文件管理模块的图片缓存（缩略图 + 原图）
 /// Requirements: 文件管理缓存方案 7.1
 class FileImageCacheService {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   static FileImageCacheService? _instance;
 
   static FileImageCacheService get instance {
@@ -44,7 +51,7 @@ class FileImageCacheService {
     FileImageCacheConfig? config,
   }) async {
     if (_instance != null) {
-      debugPrint('[FileImageCacheService] 已初始化，跳过重复初始化');
+      _log('[FileImageCacheService] 已初始化，跳过重复初始化');
       return;
     }
 
@@ -55,7 +62,7 @@ class FileImageCacheService {
     await service._initialize();
     _instance = service;
 
-    debugPrint('[FileImageCacheService] 初始化完成');
+    _log('[FileImageCacheService] 初始化完成');
   }
 
   @visibleForTesting
@@ -66,8 +73,8 @@ class FileImageCacheService {
   FileImageCacheService._({
     required CacheMetadataStore store,
     required FileImageCacheConfig config,
-  })  : _store = store,
-        _config = config;
+  }) : _store = store,
+       _config = config;
 
   final CacheMetadataStore _store;
   final FileImageCacheConfig _config;
@@ -115,7 +122,7 @@ class FileImageCacheService {
     required Future<List<int>?> Function() downloader,
   }) async {
     if (debugDisableCache) {
-      debugPrint('[FileImageCacheService] 调试模式：跳过缓存，重新下载 $fileKey');
+      _log('[FileImageCacheService] 调试模式：跳过缓存，重新下载 $fileKey');
       return _downloadAndCache(fileKey, thumbnail, downloader);
     }
 
@@ -177,7 +184,7 @@ class FileImageCacheService {
     _memoryCache.clear();
     await _fileCache.clear();
     await _store.clear();
-    
+
     _memoryHitCount = 0;
     _memoryMissCount = 0;
     _fileHitCount = 0;
@@ -186,8 +193,8 @@ class FileImageCacheService {
     _downloadCount = 0;
     _downloadTotalBytes = 0;
     _downloadTotalDurationMs = 0;
-    
-    debugPrint('[FileImageCacheService] 缓存已清除');
+
+    _log('[FileImageCacheService] 缓存已清除');
   }
 
   /// 获取统计信息
@@ -221,7 +228,7 @@ class FileImageCacheService {
 
     final cleanedCount = await _fileCache.syncIndex();
     if (cleanedCount > 0) {
-      debugPrint('[FileImageCacheService] 清理了 $cleanedCount 个孤立索引');
+      _log('[FileImageCacheService] 清理了 $cleanedCount 个孤立索引');
     }
   }
 
@@ -262,7 +269,7 @@ class FileImageCacheService {
 
       return _FileCacheResult(data: data, isExpired: isExpired);
     } catch (e) {
-      debugPrint('[FileImageCacheService] 读取文件缓存失败: $e');
+      _log('[FileImageCacheService] 读取文件缓存失败: $e');
       return null;
     }
   }
@@ -304,7 +311,7 @@ class FileImageCacheService {
           _downloadTotalDurationMs += duration;
         }
       } catch (e) {
-        debugPrint('[FileImageCacheService] 后台刷新失败: $cacheKey, $e');
+        _log('[FileImageCacheService] 后台刷新失败: $cacheKey, $e');
       } finally {
         _pendingRefreshes.remove(cacheKey);
       }
@@ -344,12 +351,12 @@ class FileImageCacheService {
       _downloadTotalDurationMs += duration;
 
       if (kDebugMode) {
-         _logImageDimensions(bytes);
+        _logImageDimensions(bytes);
       }
 
       return bytes;
     } catch (e) {
-      debugPrint('[FileImageCacheService] 下载失败: $e');
+      _log('[FileImageCacheService] 下载失败: $e');
       return null;
     }
   }
@@ -359,7 +366,7 @@ class FileImageCacheService {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final image = frame.image;
-      debugPrint('[FileImageCacheService] 图片尺寸: ${image.width} x ${image.height}');
+      _log('[FileImageCacheService] 图片尺寸: ${image.width} x ${image.height}');
       image.dispose();
     } catch (e) {
       // ignore

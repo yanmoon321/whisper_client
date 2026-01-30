@@ -12,6 +12,7 @@ import '../models/post.dart';
 import '../models/group_card.dart';
 import '../providers/community_provider.dart';
 import '../providers/community_state.dart';
+import '../providers/user_profile_provider.dart';
 import '../utils/post_prefetch_manager.dart';
 import '../widgets/navigation/community_app_bar.dart';
 import '../widgets/navigation/filter_bar.dart';
@@ -116,7 +117,9 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   Widget build(BuildContext context) {
     super.build(context); // Required for AutomaticKeepAliveClientMixin
     final appColors = AppColors.of(context);
-    final userName = ref.watch(authProvider.select((s) => s.username));
+    final username = ref.watch(authProvider.select((s) => s.username));
+    final nickname = ref.watch(authProvider.select((s) => s.nickname));
+    final avatarPath = ref.watch(authProvider.select((s) => s.avatarPath));
     final selectedSort = ref.watch(communityProvider.select((s) => s.sortBy));
     final selectedRegion = ref.watch(communityProvider.select((s) => s.region));
 
@@ -149,22 +152,24 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     return Scaffold(
       backgroundColor: appColors?.scaffoldBackground,
       appBar: CommunityAppBar(
-        userName: userName ?? '用户',
-        userAvatar: '', // TODO: 从用户信息获取头像
-        onAvatarTap: () => _navigateToUserProfile(userName),
+        userName: (nickname ?? username) ?? '用户',
+        userAvatar: avatarPath ?? '',
+        onAvatarTap: () => _navigateToUserProfile(username),
         onSearchTap: _onSearchTap,
         onAddTap: () => _showAddMenu(context),
         onNotificationTap: _onNotificationTap,
       ),
       body: Column(
         children: [
-          FilterBar(
-            selectedSort: selectedSort,
-            selectedRegion: selectedRegion,
-            onSortTap: () => _showSortOptions(context),
-            onRegionTap: () => _showRegionOptions(context),
-            onFilterTap: () => _showAdvancedFilter(context),
-          ),
+          // 社区筛选栏（综合 / 新发 / 区域 / 筛选），当前按产品要求暂时隐藏
+          // 如需恢复筛选功能，可以取消注释下方 FilterBar 调用
+          // FilterBar(
+          //   selectedSort: selectedSort,
+          //   selectedRegion: selectedRegion,
+          //   onSortTap: () => _showSortOptions(context),
+          //   onRegionTap: () => _showRegionOptions(context),
+          //   onFilterTap: () => _showAdvancedFilter(context),
+          // ),
           Expanded(child: _buildContent(context, appColors)),
         ],
       ),
@@ -419,6 +424,14 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
       // 如果发布成功，刷新帖子列表
       if (result == true) {
         ref.read(communityProvider.notifier).refreshPosts();
+        // 同时刷新个人主页（如果已加载过当前用户的主页）
+        final currentUsername = ref.read(authProvider).username;
+        final profileUserId = ref
+            .read(userProfileProvider.notifier)
+            .currentUserId;
+        if (currentUsername != null && profileUserId == currentUsername) {
+          ref.read(userProfileProvider.notifier).refresh();
+        }
       }
     });
   }

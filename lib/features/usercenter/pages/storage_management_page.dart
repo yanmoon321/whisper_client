@@ -165,8 +165,8 @@ class _StorageManagementPageState extends ConsumerState<StorageManagementPage>
           GestureDetector(
             onTap: () => Navigator.pop(context),
             child: Icon(
-              Icons.arrow_back_ios,
-              size: 40.r,
+              Icons.arrow_back_ios_new,
+              size: 46.r,
               color: appColors?.iconColor ?? const Color(0xFF1F2329),
             ),
           ),

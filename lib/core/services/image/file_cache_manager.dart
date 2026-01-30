@@ -23,6 +23,13 @@ import 'store/cache_metadata_store.dart';
 ///
 /// Requirements: 4.1, 4.2, 4.3, 4.4
 class FileCacheManager {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   /// 缓存元数据存储（抽象接口）
   final CacheMetadataStore _store;
 
@@ -63,7 +70,7 @@ class FileCacheManager {
     final file = File('${_cacheDir.path}/${metadata.fileName}');
     if (!await file.exists()) {
       // 文件不存在，清理索引（保持一致性）
-      debugPrint('[FileCacheManager] 文件不存在，清理索引: $key');
+      _log('[FileCacheManager] 文件不存在，清理索引: $key');
       await _store.delete(key);
       return null;
     }
@@ -73,7 +80,7 @@ class FileCacheManager {
       await _store.touchLastAccess(key, DateTime.now());
       return await file.readAsBytes();
     } catch (e) {
-      debugPrint('[FileCacheManager] 读取文件失败: $e');
+      _log('[FileCacheManager] 读取文件失败: $e');
       return null;
     }
   }
@@ -116,7 +123,7 @@ class FileCacheManager {
       );
       await _store.upsert(metadata);
     } catch (e) {
-      debugPrint('[FileCacheManager] 写入文件失败: $e');
+      _log('[FileCacheManager] 写入文件失败: $e');
       // 如果写入失败，尝试清理可能创建的文件
       try {
         if (await file.exists()) {
@@ -135,10 +142,11 @@ class FileCacheManager {
   /// 直到总大小降到 maxBytes 以下
   ///
   /// [maxBytes] 最大允许的总字节数
+  /// [protectedKeys] 受保护的 key 集合，不参与淘汰（用于避免刚写入的条目立刻被淘汰）
   /// 返回被淘汰的条目数量
   ///
   /// Requirements: 4.1, 4.3
-  Future<int> evictIfNeeded(int maxBytes) async {
+  Future<int> evictIfNeeded(int maxBytes, {Set<String> protectedKeys = const {}}) async {
     int evictedCount = 0;
 
     while (await _store.getTotalBytes() > maxBytes) {
@@ -146,7 +154,11 @@ class FileCacheManager {
       final candidates = await _store.getLruCandidates(limit: 10);
       if (candidates.isEmpty) break;
 
+      var deletedAny = false;
       for (final entry in candidates) {
+        if (protectedKeys.contains(entry.key)) {
+          continue;
+        }
         // 删除文件
         final file = File('${_cacheDir.path}/${entry.fileName}');
         try {
@@ -154,18 +166,24 @@ class FileCacheManager {
             await file.delete();
           }
         } catch (e) {
-          debugPrint('[FileCacheManager] 删除文件失败: ${entry.fileName}, $e');
+          _log('[FileCacheManager] 删除文件失败: ${entry.fileName}, $e');
           // 即使文件删除失败，也要清理索引
         }
 
         // 删除索引
         await _store.delete(entry.key);
         evictedCount++;
+        deletedAny = true;
 
         // 检查是否已满足条件
         if (await _store.getTotalBytes() <= maxBytes) {
           return evictedCount;
         }
+      }
+
+      if (!deletedAny) {
+        _log('[FileCacheManager] 无可淘汰条目（可能全部受保护），停止淘汰');
+        break;
       }
     }
 
@@ -186,7 +204,7 @@ class FileCacheManager {
         await file.delete();
       }
     } catch (e) {
-      debugPrint('[FileCacheManager] 删除文件失败: ${metadata.fileName}, $e');
+      _log('[FileCacheManager] 删除文件失败: ${metadata.fileName}, $e');
     }
 
     // 删除索引
@@ -208,13 +226,13 @@ class FileCacheManager {
             try {
               await entity.delete();
             } catch (e) {
-              debugPrint('[FileCacheManager] 删除文件失败: ${entity.path}, $e');
+              _log('[FileCacheManager] 删除文件失败: ${entity.path}, $e');
             }
           }
         }
       }
     } catch (e) {
-      debugPrint('[FileCacheManager] 清空缓存目录失败: $e');
+      _log('[FileCacheManager] 清空缓存目录失败: $e');
     }
   }
 
@@ -266,7 +284,7 @@ class FileCacheManager {
       if (!await file.exists()) {
         await _store.delete(entry.key);
         cleanedCount++;
-        debugPrint('[FileCacheManager] 清理孤立索引: ${entry.key}');
+        _log('[FileCacheManager] 清理孤立索引: ${entry.key}');
       }
     }
 

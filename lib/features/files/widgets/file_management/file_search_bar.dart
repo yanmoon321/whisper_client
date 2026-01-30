@@ -18,7 +18,7 @@ class FileSearchBar extends StatelessWidget {
         height: 96.h,
         decoration: BoxDecoration(
           color: appColors?.searchBoxBackground ?? Colors.white,
-          borderRadius: BorderRadius.circular(16.r),
+          borderRadius: BorderRadius.circular(48.r),
           border: Border.all(
             color: appColors?.searchBoxBorder ?? const Color(0xFF2A2E31),
             width: 1,

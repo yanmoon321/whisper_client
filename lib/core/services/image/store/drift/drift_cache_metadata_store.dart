@@ -20,6 +20,13 @@ import 'image_cache_database.dart';
 ///
 /// Requirements: 12.1, 12.2, 12.3, 12.5, 12.6
 class DriftCacheMetadataStore implements CacheMetadataStore {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   /// 数据库 schema 版本
   ///
   /// 与 ImageCacheDatabase.schemaVersion 保持一致
@@ -78,14 +85,14 @@ class DriftCacheMetadataStore implements CacheMetadataStore {
 
   /// 记录初始化日志
   void _logInitialization() {
-    debugPrint(
+    _log(
       '[DriftCacheMetadataStore] 初始化完成，'
       '总大小: ${(_cachedTotalBytes / 1024 / 1024).toStringAsFixed(2)} MB',
     );
 
     if (_lastMigrationResult != null) {
       final result = _lastMigrationResult!;
-      debugPrint(
+      _log(
         '[DriftCacheMetadataStore] 迁移记录: '
         'v${result.fromVersion} -> v${result.toVersion}, '
         '成功: ${result.success}, '

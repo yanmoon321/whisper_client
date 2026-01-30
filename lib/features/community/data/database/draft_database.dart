@@ -75,6 +75,8 @@ class DraftMedia extends Table {
   /// NAS 上的文件路径
   TextColumn get nasPath => text()();
 
+  TextColumn get storageUuid => text().nullable()();
+
   /// 文件名
   TextColumn get fileName => text()();
 
@@ -107,6 +109,15 @@ class DraftMedia extends Table {
 
   /// 用途类型（carousel=轮播图, attach=附件）
   TextColumn get usage => text().withDefault(const Constant('carousel'))();
+
+  TextColumn get source => text().withDefault(const Constant('nas'))();
+
+  TextColumn get fileUuidName => text().nullable()();
+
+  TextColumn get localFilePath => text().nullable()();
+
+  BoolColumn get hasUploadError =>
+      boolean().withDefault(const Constant(false))();
 }
 
 /// 草稿数据库
@@ -119,7 +130,7 @@ class DraftDatabase extends _$DraftDatabase {
 
   /// 数据库 schema 版本
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// 打开数据库连接
   static QueryExecutor _openConnection() {
@@ -160,6 +171,26 @@ class DraftDatabase extends _$DraftDatabase {
             "ALTER TABLE draft_media ADD COLUMN usage TEXT NOT NULL DEFAULT 'carousel'",
           );
           debugPrint('[DraftDatabase] 迁移完成: 添加 usage 字段');
+        }
+        if (from < 4) {
+          await customStatement(
+            "ALTER TABLE draft_media ADD COLUMN storage_uuid TEXT",
+          );
+          await customStatement(
+            "ALTER TABLE draft_media ADD COLUMN source TEXT NOT NULL DEFAULT 'nas'",
+          );
+          await customStatement(
+            "ALTER TABLE draft_media ADD COLUMN file_uuid_name TEXT",
+          );
+          await customStatement(
+            "ALTER TABLE draft_media ADD COLUMN local_file_path TEXT",
+          );
+          await customStatement(
+            'ALTER TABLE draft_media ADD COLUMN has_upload_error INTEGER NOT NULL DEFAULT 0',
+          );
+          debugPrint(
+            '[DraftDatabase] 迁移完成: 添加 storage_uuid/source/file_uuid_name/local_file_path/has_upload_error 字段',
+          );
         }
       },
       beforeOpen: (details) async {

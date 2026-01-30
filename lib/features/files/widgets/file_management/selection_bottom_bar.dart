@@ -33,6 +33,7 @@ class SelectionBottomBar extends StatelessWidget {
     }
 
     final appColors = AppColors.of(context);
+    final hasSelection = selectedCount > 0;
     // 底部安全区
     final double bottomPadding = MediaQuery.of(context).viewPadding.bottom;
     final double height = 70 + bottomPadding;
@@ -73,34 +74,32 @@ class SelectionBottomBar extends StatelessWidget {
                     context: context,
                     icon: Icons.file_copy_outlined,
                     label: '复制',
-                    onTap: onCopy,
+                    onTap: hasSelection ? onCopy : null,
                   ),
                   _buildBottomAction(
                     context: context,
                     icon: Icons.drive_file_move_outline,
                     label: '移动',
-                    onTap: onMove,
+                    onTap: hasSelection ? onMove : null,
                   ),
                   _buildBottomAction(
                     context: context,
                     icon: Icons.delete_outline,
                     label: '删除',
-                    onTap: onDelete,
+                    onTap: hasSelection ? onDelete : null,
                     color: Colors.red,
                   ),
                   _buildBottomAction(
                     context: context,
                     icon: Icons.download_outlined,
                     label: '下载',
-                    onTap: onDownload,
+                    onTap: hasSelection ? onDownload : null,
                   ),
                   _buildBottomAction(
                     context: context,
                     icon: Icons.more_horiz,
                     label: '更多',
-                    onTap: selectedCount > 0
-                        ? () => _showMoreSheet(context)
-                        : null,
+                    onTap: hasSelection ? () => _showMoreSheet(context) : null,
                   ),
                 ],
               ),

@@ -5,6 +5,7 @@ import '../../../../core/theme/app_colors.dart';
 class SelectionTopBar extends StatelessWidget {
   final bool isSelectionMode;
   final int selectedCount;
+  final int totalCount;
   final double topPadding;
   final VoidCallback onCancel;
   final VoidCallback onSelectAll;
@@ -13,6 +14,7 @@ class SelectionTopBar extends StatelessWidget {
     super.key,
     required this.isSelectionMode,
     required this.selectedCount,
+    required this.totalCount,
     required this.topPadding,
     required this.onCancel,
     required this.onSelectAll,
@@ -21,6 +23,7 @@ class SelectionTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
+    final isAllSelected = totalCount > 0 && selectedCount == totalCount;
 
     return Positioned(
       top: topPadding,
@@ -59,9 +62,9 @@ class SelectionTopBar extends StatelessWidget {
                     ),
                   ),
                   TextButton(
-                    onPressed: onSelectAll,
+                    onPressed: totalCount > 0 ? onSelectAll : null,
                     child: Text(
-                      '全选',
+                      isAllSelected ? '取消全选' : '全选',
                       style: TextStyle(
                         fontSize: 30.sp,
                         color: appColors?.primaryBlue,

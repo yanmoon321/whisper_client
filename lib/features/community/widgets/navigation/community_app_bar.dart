@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/common/app_avatar.dart';
 import '../../../../core/widgets/common/app_bar_icon_button.dart';
 
 /// 社区主页顶部导航栏
@@ -57,10 +58,11 @@ class CommunityAppBar extends StatelessWidget implements PreferredSizeWidget {
               svgAsset: 'assets/icons/add_circle_icon.svg',
               onTap: onAddTap,
             ),
-            AppBarActionItem(
-              svgAsset: 'assets/icons/bell_icon.svg',
-              onTap: onNotificationTap,
-            ),
+            // 通知图标当前按产品要求暂时隐藏，如需恢复可取消注释
+            // AppBarActionItem(
+            //   svgAsset: 'assets/icons/bell_icon.svg',
+            //   onTap: onNotificationTap,
+            // ),
           ],
         ),
       ],
@@ -78,7 +80,12 @@ class CommunityAppBar extends StatelessWidget implements PreferredSizeWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             // 用户头像
-            _buildAvatar(),
+            AppAvatar(
+              avatar: userAvatar,
+              size: 64.r,
+              showBorder: true,
+              borderColor: Colors.grey.withValues(alpha: 0.2),
+            ),
             SizedBox(width: 16.w),
             // 用户名
             Text(
@@ -92,37 +99,6 @@ class CommunityAppBar extends StatelessWidget implements PreferredSizeWidget {
           ],
         ),
       ),
-    );
-  }
-
-  /// 构建用户头像
-  Widget _buildAvatar() {
-    return Container(
-      width: 64.r,
-      height: 64.r,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.grey.withValues(alpha: 0.2), width: 1),
-      ),
-      child: ClipOval(
-        child: userAvatar.isNotEmpty
-            ? Image.network(
-                userAvatar,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return _buildDefaultAvatar();
-                },
-              )
-            : _buildDefaultAvatar(),
-      ),
-    );
-  }
-
-  /// 构建默认头像
-  Widget _buildDefaultAvatar() {
-    return Container(
-      color: Colors.grey[300],
-      child: Icon(Icons.person, size: 40.r, color: Colors.grey[600]),
     );
   }
 }

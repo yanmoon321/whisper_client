@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import '../../../../core/providers/auth_provider.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/common/app_avatar.dart';
 import '../../models/comment.dart';
 import '../../models/sub_comment.dart';
 
 /// 评论区组件
 /// 显示评论总数、评论列表、二级评论
 /// 满足需求 15.1, 15.2, 15.3, 15.4, 15.5, 15.6
-class CommentSection extends StatelessWidget {
+class CommentSection extends ConsumerWidget {
   /// 评论列表
   final List<Comment> comments;
 
@@ -62,8 +65,11 @@ class CommentSection extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final appColors = AppColors.of(context);
+    final authUsername = ref.watch(authProvider.select((s) => s.username));
+    final authNickname = ref.watch(authProvider.select((s) => s.nickname));
+    final authAvatarPath = ref.watch(authProvider.select((s) => s.avatarPath));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -76,7 +82,12 @@ class CommentSection extends StatelessWidget {
         else if (comments.isEmpty)
           _buildEmptyState(appColors)
         else
-          _buildCommentList(appColors),
+          _buildCommentList(
+            appColors,
+            authUsername: authUsername,
+            authNickname: authNickname,
+            authAvatarPath: authAvatarPath,
+          ),
       ],
     );
   }
@@ -129,11 +140,22 @@ class CommentSection extends StatelessWidget {
     );
   }
 
-  Widget _buildCommentList(AppColors? appColors) {
+  Widget _buildCommentList(
+    AppColors? appColors, {
+    required String? authUsername,
+    required String? authNickname,
+    required String? authAvatarPath,
+  }) {
     return Column(
       children: [
         ...comments.map(
-          (comment) => _buildCommentWithSubComments(comment, appColors),
+          (comment) => _buildCommentWithSubComments(
+            comment,
+            appColors,
+            authUsername: authUsername,
+            authNickname: authNickname,
+            authAvatarPath: authAvatarPath,
+          ),
         ),
         if (hasMore) _buildLoadMoreButton(appColors),
         if (isLoadingMore) _buildLoadingMoreIndicator(appColors),
@@ -142,7 +164,13 @@ class CommentSection extends StatelessWidget {
   }
 
   /// 构建一级评论及其二级评论
-  Widget _buildCommentWithSubComments(Comment comment, AppColors? appColors) {
+  Widget _buildCommentWithSubComments(
+    Comment comment,
+    AppColors? appColors, {
+    required String? authUsername,
+    required String? authNickname,
+    required String? authAvatarPath,
+  }) {
     final hasSubComments = comment.subCommentTotal > 0;
     final commentId = comment.id;
 
@@ -154,13 +182,25 @@ class CommentSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 一级评论
-        _buildCommentItem(comment, appColors),
+        _buildCommentItem(
+          comment,
+          appColors,
+          authUsername: authUsername,
+          authNickname: authNickname,
+          authAvatarPath: authAvatarPath,
+        ),
         // 查看回复按钮 / 二级评论列表（仅当有二级评论且 commentId 有效时显示）
         if (hasSubComments && commentId != null) ...[
           if (comment.isLoadingSubComments) ...[
             _buildSubCommentsLoading(appColors),
           ] else if (comment.isExpanded && comment.subComments.isNotEmpty) ...[
-            _buildSubCommentsList(comment, appColors),
+            _buildSubCommentsList(
+              comment,
+              appColors,
+              authUsername: authUsername,
+              authNickname: authNickname,
+              authAvatarPath: authAvatarPath,
+            ),
           ] else ...[
             _buildViewRepliesButton(comment, appColors),
           ],
@@ -232,7 +272,13 @@ class CommentSection extends StatelessWidget {
   }
 
   /// 构建二级评论列表
-  Widget _buildSubCommentsList(Comment parentComment, AppColors? appColors) {
+  Widget _buildSubCommentsList(
+    Comment parentComment,
+    AppColors? appColors, {
+    required String? authUsername,
+    required String? authNickname,
+    required String? authAvatarPath,
+  }) {
     final commentId = parentComment.id;
     if (commentId == null) return const SizedBox.shrink();
 
@@ -241,8 +287,14 @@ class CommentSection extends StatelessWidget {
       children: [
         // 二级评论列表（缩进显示）
         ...parentComment.subComments.map(
-          (subComment) =>
-              _buildSubCommentItem(parentComment, subComment, appColors),
+          (subComment) => _buildSubCommentItem(
+            parentComment,
+            subComment,
+            appColors,
+            authUsername: authUsername,
+            authNickname: authNickname,
+            authAvatarPath: authAvatarPath,
+          ),
         ),
         // 收起按钮
         Padding(
@@ -286,8 +338,20 @@ class CommentSection extends StatelessWidget {
   Widget _buildSubCommentItem(
     Comment parentComment,
     SubComment subComment,
-    AppColors? appColors,
-  ) {
+    AppColors? appColors, {
+    required String? authUsername,
+    required String? authNickname,
+    required String? authAvatarPath,
+  }) {
+    final isMe =
+        authUsername != null && authUsername == subComment.commentUsername;
+    final resolvedAvatar = isMe ? authAvatarPath : null;
+    final resolvedName = isMe
+        ? ((authNickname?.trim().isNotEmpty == true)
+              ? authNickname!.trim()
+              : subComment.commentUsername)
+        : subComment.commentUsername;
+
     return Container(
       padding: EdgeInsets.only(
         left: 96.w, // 缩进，与一级评论头像对齐
@@ -299,15 +363,7 @@ class CommentSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 用户头像（小一点）
-          CircleAvatar(
-            radius: 28.r,
-            backgroundColor: appColors?.cardBackground,
-            child: Icon(
-              Icons.person,
-              size: 28.r,
-              color: appColors?.secondaryIconColor,
-            ),
-          ),
+          AppAvatar(avatar: resolvedAvatar, size: 56.r),
           SizedBox(width: 16.w),
           // 评论内容区域
           Expanded(
@@ -316,7 +372,7 @@ class CommentSection extends StatelessWidget {
               children: [
                 // 用户名
                 Text(
-                  subComment.commentUsername,
+                  resolvedName,
                   style: TextStyle(
                     fontSize: 26.sp,
                     fontWeight: FontWeight.w500,
@@ -443,8 +499,22 @@ class CommentSection extends StatelessWidget {
     );
   }
 
-  Widget _buildCommentItem(Comment comment, AppColors? appColors) {
+  Widget _buildCommentItem(
+    Comment comment,
+    AppColors? appColors, {
+    required String? authUsername,
+    required String? authNickname,
+    required String? authAvatarPath,
+  }) {
     final isLiked = comment.id != null && likedCommentIds.contains(comment.id);
+    final isMe =
+        authUsername != null && authUsername == comment.commentUsername;
+    final resolvedAvatar = isMe ? authAvatarPath : comment.userAvatar;
+    final resolvedName = isMe
+        ? ((authNickname?.trim().isNotEmpty == true)
+              ? authNickname!.trim()
+              : comment.commentUsername)
+        : comment.commentUsername;
 
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 12.h),
@@ -454,21 +524,7 @@ class CommentSection extends StatelessWidget {
           // 用户头像
           GestureDetector(
             onTap: () => onUserTap?.call(comment),
-            child: CircleAvatar(
-              radius: 36.r,
-              backgroundColor: appColors?.cardBackground,
-              backgroundImage:
-                  comment.userAvatar != null && comment.userAvatar!.isNotEmpty
-                  ? NetworkImage(comment.userAvatar!)
-                  : null,
-              child: comment.userAvatar == null || comment.userAvatar!.isEmpty
-                  ? Icon(
-                      Icons.person,
-                      size: 36.r,
-                      color: appColors?.secondaryIconColor,
-                    )
-                  : null,
-            ),
+            child: AppAvatar(avatar: resolvedAvatar, size: 72.r),
           ),
           SizedBox(width: 24.w),
           // 评论内容区域
@@ -478,7 +534,7 @@ class CommentSection extends StatelessWidget {
               children: [
                 // 用户名
                 Text(
-                  comment.commentUsername,
+                  resolvedName,
                   style: TextStyle(
                     fontSize: 28.sp,
                     fontWeight: FontWeight.w500,

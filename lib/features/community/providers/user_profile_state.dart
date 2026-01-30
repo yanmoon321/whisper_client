@@ -25,21 +25,36 @@ enum ProfileTab {
 
 /// 用户资料模型
 class UserProfile {
-  final String id;
+  /// 用户账号（唯一标识，用于登录）
   final String username;
+
+  /// 昵称（显示名，可修改）
+  final String? nickname;
+
+  /// 头像路径
   final String? avatar;
+
+  /// 简介
   final String? bio;
+
+  /// 标签
   final List<String> tags;
+
+  /// 粉丝数
   final int followersCount;
+
+  /// 关注数
   final int followingCount;
+
+  /// 帖子数
   final int postsCount;
 
   /// 用户 PeerID（用于显示）
   final String? peerId;
 
   const UserProfile({
-    required this.id,
     required this.username,
+    this.nickname,
     this.avatar,
     this.bio,
     this.tags = const [],
@@ -49,10 +64,13 @@ class UserProfile {
     this.peerId,
   });
 
+  /// 显示名称（优先昵称，无则用账号）
+  String get displayName => nickname?.isNotEmpty == true ? nickname! : username;
+
   factory UserProfile.fromJson(Map<String, dynamic> json) {
     return UserProfile(
-      id: json['id']?.toString() ?? '',
-      username: json['username']?.toString() ?? json['name']?.toString() ?? '',
+      username: json['username']?.toString() ?? json['id']?.toString() ?? '',
+      nickname: json['nickname']?.toString() ?? json['name']?.toString(),
       avatar: json['avatar']?.toString(),
       bio: json['bio']?.toString(),
       tags:
@@ -73,8 +91,8 @@ class UserProfile {
 
   Map<String, dynamic> toJson() {
     return {
-      'id': id,
       'username': username,
+      'nickname': nickname,
       'avatar': avatar,
       'bio': bio,
       'tags': tags,
@@ -86,8 +104,8 @@ class UserProfile {
   }
 
   UserProfile copyWith({
-    String? id,
     String? username,
+    String? nickname,
     String? avatar,
     String? bio,
     List<String>? tags,
@@ -97,8 +115,8 @@ class UserProfile {
     String? peerId,
   }) {
     return UserProfile(
-      id: id ?? this.id,
       username: username ?? this.username,
+      nickname: nickname ?? this.nickname,
       avatar: avatar ?? this.avatar,
       bio: bio ?? this.bio,
       tags: tags ?? this.tags,
@@ -112,15 +130,15 @@ class UserProfile {
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
-    return other is UserProfile && other.id == id;
+    return other is UserProfile && other.username == username;
   }
 
   @override
-  int get hashCode => id.hashCode;
+  int get hashCode => username.hashCode;
 
   @override
   String toString() {
-    return 'UserProfile(id: $id, username: $username)';
+    return 'UserProfile(username: $username, nickname: $nickname)';
   }
 }
 
@@ -252,7 +270,7 @@ class UserProfileState {
 
   @override
   String toString() {
-    return 'UserProfileState(profile: ${profile?.username}, posts: ${posts.length}, tab: $currentTab, isFollowing: $isFollowing)';
+    return 'UserProfileState(profile: ${profile?.displayName}, posts: ${posts.length}, tab: $currentTab, isFollowing: $isFollowing)';
   }
 }
 

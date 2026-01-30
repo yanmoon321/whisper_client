@@ -219,9 +219,11 @@ class _CreateUserPageState extends ConsumerState<CreateUserPage> {
         backgroundColor: appColors?.scaffoldBackground,
         elevation: 0,
         leading: IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 46.r,
           icon: Icon(
-            Icons.arrow_back_ios,
-            size: 36.r,
+            Icons.arrow_back_ios_new,
+            size: 46.r,
             color: appColors?.defaultTextColor,
           ),
           onPressed: () => Navigator.of(context).pop(),

@@ -140,6 +140,7 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
   /// 切换相册
   ///
   /// [album] 要切换到的相册，null 表示 "全部"
+  /// 切换相册时保留已选中的资源，不清空选择
   /// 满足需求 4.4, 4.5
   Future<void> selectAlbum(Album? album) async {
     if (state.currentAlbum?.id == album?.id) return;
@@ -147,12 +148,8 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
     // 清除缓存
     _mediaService.clearCache();
 
-    state = state.copyWith(
-      currentAlbum: album,
-      selectedIds: {}, // 切换相册时清空选择
-      isLoading: true,
-      error: null,
-    );
+    // 切换相册时不清空 selectedAssets，保留跨相册选择
+    state = state.copyWith(currentAlbum: album, isLoading: true, error: null);
 
     debugPrint('[MediaPickerNotifier] selectAlbum: ${album?.name ?? "全部"}');
 
@@ -312,17 +309,32 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
   /// [assetId] 资源 ID
   /// 满足需求 1.5, 5.5
   void toggleSelection(String assetId) {
-    final newSelectedIds = Set<String>.from(state.selectedIds);
-    if (newSelectedIds.contains(assetId)) {
-      newSelectedIds.remove(assetId);
-    } else {
-      newSelectedIds.add(assetId);
+    // 从当前 dateGroups 中查找资源
+    MediaAsset? asset;
+    for (final group in state.dateGroups) {
+      for (final a in group.assets) {
+        if (a.id == assetId) {
+          asset = a;
+          break;
+        }
+      }
+      if (asset != null) break;
     }
 
-    state = state.copyWith(selectedIds: newSelectedIds);
+    final newSelectedAssets = Map<String, MediaAsset>.from(
+      state.selectedAssets,
+    );
+
+    if (newSelectedAssets.containsKey(assetId)) {
+      newSelectedAssets.remove(assetId);
+    } else if (asset != null) {
+      newSelectedAssets[assetId] = asset;
+    }
+
+    state = state.copyWith(selectedAssets: newSelectedAssets);
 
     debugPrint(
-      '[MediaPickerNotifier] toggleSelection: $assetId, selected=${newSelectedIds.length}',
+      '[MediaPickerNotifier] toggleSelection: $assetId, selected=${newSelectedAssets.length}',
     );
   }
 
@@ -344,7 +356,9 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
     if (group.assets.isEmpty) return;
 
     final groupAssetIds = group.assets.map((a) => a.id).toSet();
-    final newSelectedIds = Set<String>.from(state.selectedIds);
+    final newSelectedAssets = Map<String, MediaAsset>.from(
+      state.selectedAssets,
+    );
 
     // 检查是否所有资源都已选中
     final allSelected = groupAssetIds.every(
@@ -353,16 +367,20 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
 
     if (allSelected) {
       // 取消选中该组所有资源
-      newSelectedIds.removeAll(groupAssetIds);
+      for (final id in groupAssetIds) {
+        newSelectedAssets.remove(id);
+      }
     } else {
       // 选中该组所有资源
-      newSelectedIds.addAll(groupAssetIds);
+      for (final asset in group.assets) {
+        newSelectedAssets[asset.id] = asset;
+      }
     }
 
-    state = state.copyWith(selectedIds: newSelectedIds);
+    state = state.copyWith(selectedAssets: newSelectedAssets);
 
     debugPrint(
-      '[MediaPickerNotifier] toggleGroupSelection: $date, allSelected=$allSelected, selected=${newSelectedIds.length}',
+      '[MediaPickerNotifier] toggleGroupSelection: $date, allSelected=$allSelected, selected=${newSelectedAssets.length}',
     );
   }
 
@@ -371,50 +389,46 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
   /// 如果当前视图中所有资源都已选中，则取消全选；否则全选
   /// 满足需求 3.2, 3.3, 3.4, 3.5, 7.2, 7.3
   void toggleSelectAll() {
-    // 获取当前视图中所有资源的 ID
-    final allAssetIds = <String>{};
+    // 获取当前视图中所有资源
+    final allAssets = <String, MediaAsset>{};
     for (final group in state.dateGroups) {
       for (final asset in group.assets) {
-        allAssetIds.add(asset.id);
+        allAssets[asset.id] = asset;
       }
     }
 
-    if (allAssetIds.isEmpty) return;
+    if (allAssets.isEmpty) return;
 
     // 检查是否所有资源都已选中
-    final allSelected = allAssetIds.every(
+    final allSelected = allAssets.keys.every(
       (id) => state.selectedIds.contains(id),
     );
 
-    Set<String> newSelectedIds;
+    Map<String, MediaAsset> newSelectedAssets;
     if (allSelected) {
-      // 取消全选
-      newSelectedIds = {};
+      // 取消全选：移除当前视图中的所有资源，保留其他相册的选择
+      newSelectedAssets = Map<String, MediaAsset>.from(state.selectedAssets);
+      for (final id in allAssets.keys) {
+        newSelectedAssets.remove(id);
+      }
     } else {
-      // 全选
-      newSelectedIds = allAssetIds;
+      // 全选：添加当前视图中的所有资源
+      newSelectedAssets = Map<String, MediaAsset>.from(state.selectedAssets);
+      newSelectedAssets.addAll(allAssets);
     }
 
-    state = state.copyWith(selectedIds: newSelectedIds);
+    state = state.copyWith(selectedAssets: newSelectedAssets);
 
     debugPrint(
-      '[MediaPickerNotifier] toggleSelectAll: allSelected=$allSelected, selected=${newSelectedIds.length}',
+      '[MediaPickerNotifier] toggleSelectAll: allSelected=$allSelected, selected=${newSelectedAssets.length}',
     );
   }
 
   /// 获取选中的资源列表
   ///
-  /// 返回所有选中的 MediaAsset 对象
+  /// 返回所有选中的 MediaAsset 对象（跨相册）
   List<MediaAsset> getSelectedAssets() {
-    final selectedAssets = <MediaAsset>[];
-    for (final group in state.dateGroups) {
-      for (final asset in group.assets) {
-        if (state.selectedIds.contains(asset.id)) {
-          selectedAssets.add(asset);
-        }
-      }
-    }
-    return selectedAssets;
+    return state.selectedAssets.values.toList();
   }
 
   /// 检查资源是否被选中
@@ -458,7 +472,7 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
 
   /// 清空选择
   void clearSelection() {
-    state = state.copyWith(selectedIds: {});
+    state = state.copyWith(selectedAssets: {});
     debugPrint('[MediaPickerNotifier] clearSelection');
   }
 
@@ -472,5 +486,12 @@ class MediaPickerNotifier extends Notifier<MediaPickerState> {
     _mediaService.clearCache();
     state = const MediaPickerState();
     debugPrint('[MediaPickerNotifier] reset');
+  }
+
+  /// 获取指定相册中已选中的资源数量
+  ///
+  /// [albumId] 相册 ID，null 表示 "全部" 相册
+  int getSelectedCountInAlbum(String? albumId) {
+    return state.getSelectedCountInAlbum(albumId);
   }
 }

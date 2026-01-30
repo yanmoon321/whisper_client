@@ -12,12 +12,14 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../services/nas/nas_bridge.dart';
 import '../services/nas/nas_api.dart';
 import '../services/network/dio_factory.dart';
 import '../services/toast/app_toast.dart';
 import 'auth_provider.dart';
 import 'connection/connection_helpers.dart';
+import 'connection/path_metrics.dart';
 
 // ============================================================================
 // 枚举和结果类（从 connection_service.dart 复制）
@@ -72,6 +74,10 @@ class ConnectionResult {
 /// 包含连接相关的所有状态信息，使用 copyWith 模式创建新实例
 /// 满足需求 6.1, 6.2, 6.3, 7.1, 7.2
 class ConnectionState {
+  static const int pathDirectLan = 1;
+  static const int pathDirectHolepunch = 2;
+  static const int pathRelay = 4;
+
   /// 当前连接状态
   final ConnectionStatus status;
 
@@ -98,6 +104,10 @@ class ConnectionState {
   /// 满足需求 7.2
   final String? failureDetail;
 
+  final String? primaryPath;
+
+  final int availablePathMask;
+
   const ConnectionState({
     this.status = ConnectionStatus.disconnected,
     this.currentBaseUrl,
@@ -107,6 +117,8 @@ class ConnectionState {
     this.isInitialized = false,
     this.failureReason,
     this.failureDetail,
+    this.primaryPath,
+    this.availablePathMask = 0,
   });
 
   /// 创建新实例，使用 copyWith 模式保证不可变性
@@ -125,12 +137,20 @@ class ConnectionState {
     bool? isInitialized,
     ConnectionFailureReason? failureReason,
     String? failureDetail,
+    String? primaryPath,
+    int? availablePathMask,
     bool clearFailureReason = false,
+    bool clearPaths = false,
+    bool clearConnectionInfo = false,
   }) {
     return ConnectionState(
       status: status ?? this.status,
-      currentBaseUrl: currentBaseUrl ?? this.currentBaseUrl,
-      currentHostHeader: currentHostHeader ?? this.currentHostHeader,
+      currentBaseUrl: clearConnectionInfo
+          ? null
+          : (currentBaseUrl ?? this.currentBaseUrl),
+      currentHostHeader: clearConnectionInfo
+          ? null
+          : (currentHostHeader ?? this.currentHostHeader),
       nasPeerId: nasPeerId ?? this.nasPeerId,
       error: error ?? this.error,
       isInitialized: isInitialized ?? this.isInitialized,
@@ -140,6 +160,10 @@ class ConnectionState {
       failureDetail: clearFailureReason
           ? null
           : (failureDetail ?? this.failureDetail),
+      primaryPath: clearPaths ? null : (primaryPath ?? this.primaryPath),
+      availablePathMask: clearPaths
+          ? 0
+          : (availablePathMask ?? this.availablePathMask),
     );
   }
 
@@ -147,7 +171,7 @@ class ConnectionState {
   /// 满足需求 6.3
   @override
   String toString() {
-    return 'ConnectionState(status: $status, baseUrl: $currentBaseUrl, peerId: $nasPeerId, initialized: $isInitialized, failureReason: $failureReason)';
+    return 'ConnectionState(status: $status, baseUrl: $currentBaseUrl, peerId: $nasPeerId, initialized: $isInitialized, failureReason: $failureReason, primaryPath: $primaryPath, pathMask: $availablePathMask)';
   }
 
   @override
@@ -161,7 +185,9 @@ class ConnectionState {
         other.error == error &&
         other.isInitialized == isInitialized &&
         other.failureReason == failureReason &&
-        other.failureDetail == failureDetail;
+        other.failureDetail == failureDetail &&
+        other.primaryPath == primaryPath &&
+        other.availablePathMask == availablePathMask;
   }
 
   @override
@@ -175,6 +201,8 @@ class ConnectionState {
       isInitialized,
       failureReason,
       failureDetail,
+      primaryPath,
+      availablePathMask,
     );
   }
 }
@@ -223,9 +251,11 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   /// 心跳检测定时器
   /// 定期检查连接是否仍然有效，及时发现 NAS/中继断开
   Timer? _heartbeatTimer;
+  Timer? _pathPollTimer;
 
   /// 心跳检测间隔（默认 15 秒，更快检测断开）
   static const _heartbeatInterval = Duration(seconds: 15);
+  static const _pathPollInterval = Duration(seconds: 10);
 
   /// 心跳检测超时时间
   static const _heartbeatTimeout = Duration(seconds: 8);
@@ -263,6 +293,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   /// 401 未授权事件流控制器
   final _unauthorizedController = StreamController<void>.broadcast();
 
+  Future<void> _initFuture = Future.value();
+
   // ============================================================================
   // Notifier 生命周期方法
   // ============================================================================
@@ -285,11 +317,11 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 配置 DioFactory
     _configureDio();
 
+    // 启动异步初始化（必须早于 auth 事件监听，避免 listener 触发时 _initFuture 未就绪）
+    _initFuture = _init();
+
     // 监听认证事件流（登录/登出）
     _listenAuthEvents();
-
-    // 启动异步初始化
-    _init();
 
     // 注册清理回调
     ref.onDispose(_dispose);
@@ -325,9 +357,28 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 2. 仅在已成功建立连接后再刷新目录树
     if (state.isConnected) {
       await refreshDirTree(username: username);
+      await _refreshAuthUserProfileMeta(username: username);
     } else {
       debugPrint('[ConnectionNotifier] 登录后连接未成功，跳过刷新目录树（避免未连上 NAS 时打接口）');
     }
+  }
+
+  Future<void> _refreshAuthUserProfileMeta({required String username}) async {
+    try {
+      final res = await _api.getUserProfile(username: username);
+      final data = res.data;
+      if (data is! Map<String, dynamic>) return;
+      if (data['success'] != true) return;
+      final rawUserInfo = data['user_info'];
+      if (rawUserInfo is! Map) return;
+      final userInfo = rawUserInfo.cast<String, dynamic>();
+
+      ref.read(authProvider.notifier).updateUserProfileMeta(
+        nickname: userInfo['nickname']?.toString(),
+        avatarPath: userInfo['avatar_path']?.toString(),
+        intro: userInfo['intro']?.toString(),
+      );
+    } catch (_) {}
   }
 
   /// 处理登出事件
@@ -440,7 +491,10 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     debugPrint('[ConnectionNotifier] 目录树缓存已清除');
 
     // 4. 重置连接状态
+    state = state.copyWith(clearPaths: true, clearConnectionInfo: true);
     _setStatus(ConnectionStatus.disconnected);
+    DioFactory.setBaseUrl('http://127.0.0.1:${NasBridge.proxyPort}/');
+    NasBridge.setCurrentNasHttpHost(NasBridge.defaultNasHttpHost);
 
     // 5. 取消防抖定时器
     _debounceTimer?.cancel();
@@ -530,7 +584,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   String _getHostHeader() {
     return state.currentHostHeader ??
         (state.currentBaseUrl != null
-            ? Uri.parse(state.currentBaseUrl!).host
+            ? Uri.parse(state.currentBaseUrl!).authority
             : null) ??
         NasBridge.currentNasHttpHost;
   }
@@ -577,6 +631,21 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   /// 异步初始化
   Future<void> _init() async {
     debugPrint('[ConnectionNotifier] 开始初始化...');
+
+    try {
+      const storage = FlutterSecureStorage();
+      final ip = await storage.read(key: 'nas_last_ip');
+      final portStr = await storage.read(key: 'nas_last_port');
+      final port = portStr != null ? int.tryParse(portStr) : null;
+      if (ip != null && ip.isNotEmpty && port != null && port > 0) {
+        final hostHeader = '$ip:$port';
+        NasBridge.setCurrentNasHttpHost(hostHeader);
+        state = state.copyWith(currentHostHeader: hostHeader);
+        debugPrint('[ConnectionNotifier] 启动恢复上次 NAS Host: $hostHeader');
+      }
+    } catch (e) {
+      debugPrint('[ConnectionNotifier] 恢复上次 NAS Host 失败: $e');
+    }
 
     // 加载缓存的 NAS PeerID
     await _connectionManager.relayStrategy.loadCachedPeerId();
@@ -654,6 +723,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
           state = state.copyWith(
             failureReason: ConnectionFailureReason.noNetwork,
             failureDetail: 'network_none',
+            clearPaths: true,
           );
 
           // 如果状态已经是 disconnected，_setStatus 不会触发 Toast
@@ -666,7 +736,6 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
           } else if (state.status != ConnectionStatus.disconnected) {
             _setStatus(ConnectionStatus.disconnected);
           }
-          _stopProxySafe();
         } else {
           debugPrint('[ConnectionNotifier] 网络已恢复，跳过断网处理');
         }
@@ -727,9 +796,24 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
 
     // 网络恢复或类型变化时，刷新 libp2p 监听地址
     // 这样 WiFi 断开重连后可以监听新的内网 IP，支持打洞
+    // 关键：刷新后 identify 协议会自动广播新地址，触发 DCUtR 重新尝试打洞
     if (shouldForceReconnect || !_networkContext.isMobile) {
-      debugPrint('[ConnectionNotifier] 刷新 libp2p 监听地址...');
+      debugPrint('[ConnectionNotifier] 刷新 libp2p 监听地址（触发地址广播）...');
       NasBridge.refreshListenAddrs();
+
+      // 如果当前是 Relay 连接且切换到 WiFi，延迟尝试升级到 LAN
+      // 给 DCUtR 一些时间自动尝试打洞
+      if (state.isRelay &&
+          !_networkContext.isMobile &&
+          _networkContext.isWifi) {
+        debugPrint('[ConnectionNotifier] 检测到 Relay + WiFi 环境，将在 3 秒后尝试升级到 LAN');
+        Future.delayed(const Duration(seconds: 3), () {
+          if (state.isRelay && _networkContext.isWifi) {
+            debugPrint('[ConnectionNotifier] 延迟升级：尝试从 Relay 切换到 LAN');
+            _checkConnectionWithNetworkChange(true);
+          }
+        });
+      }
     }
 
     debugPrint(
@@ -961,13 +1045,6 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     }
   }
 
-  /// 安全停止 Proxy（忽略异常）
-  Future<void> _stopProxySafe() async {
-    try {
-      await NasBridge.stopProxy();
-    } catch (_) {}
-  }
-
   /// 更新连接信息
   void _updateConnectionInfo(String baseUrl, String hostHeader) {
     state = state.copyWith(
@@ -1003,6 +1080,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     int? targetPort,
     bool forceReconnect = false,
   }) async {
+    await _initFuture;
     final swTotal = Stopwatch()..start();
     debugPrint(
       '[ConnectionNotifier] _doConnect 开始 - type: $type, forceReconnect: $forceReconnect',
@@ -1060,14 +1138,14 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
               _enterNetworkTransitionWindow();
             }
             _setStatus(ConnectionStatus.disconnected);
-            _stopProxySafe();
           }
           return ConnectionResult.failure('无网络连接');
         }
       }
 
-      // 设置连接状态为连接中
-      _setStatus(ConnectionStatus.connecting);
+      if (!state.isConnected) {
+        _setStatus(ConnectionStatus.connecting);
+      }
 
       ConnectionManagerResult result;
 
@@ -1086,6 +1164,11 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
       }
 
       if (result.success) {
+        state = state.copyWith(
+          primaryPath: result.primaryPath,
+          availablePathMask: result.availablePathMask,
+        );
+
         // 更新连接信息
         if (result.baseUrl != null && result.hostHeader != null) {
           _updateConnectionInfo(result.baseUrl!, result.hostHeader!);
@@ -1175,7 +1258,6 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
   }) {
     // 停止心跳检测
     _stopHeartbeat();
-    _stopProxySafe();
     _setStatus(ConnectionStatus.disconnected);
 
     // 更新 state 中的 failureReason 和 failureDetail（满足需求 7.3）
@@ -1183,6 +1265,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
       error: '无法连接到 NAS 设备',
       failureReason: failureReason ?? ConnectionFailureReason.unknown,
       failureDetail: failureDetail,
+      clearPaths: true,
     );
 
     debugPrint(
@@ -1255,6 +1338,12 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) {
       _performHeartbeat();
     });
+    _pathPollTimer?.cancel();
+    _pathPollTimer = Timer.periodic(_pathPollInterval, (_) async {
+      if (state.isConnected) {
+        await _updatePathsFromBridge();
+      }
+    });
   }
 
   /// 停止心跳检测
@@ -1262,6 +1351,8 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _heartbeatFailCount = 0;
+    _pathPollTimer?.cancel();
+    _pathPollTimer = null;
   }
 
   void _handleHeartbeatFailure(Object error) {
@@ -1299,6 +1390,7 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     debugPrint('[ConnectionNotifier] 执行心跳检测...');
 
     try {
+      final sw = Stopwatch()..start();
       final isAlive = await _connectionManager.verifyCurrent().timeout(
         _heartbeatTimeout,
         onTimeout: () => false,
@@ -1306,10 +1398,12 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
 
       if (isAlive) {
         _heartbeatFailCount = 0;
-        // 输出连接类型信息（调试用）
-        await NasBridge.printConnectionType();
+        pathMetrics.recordHeartbeatSuccess(state.primaryPath);
+        await _updatePathsFromBridge();
         debugPrint('[ConnectionNotifier] 心跳检测成功');
       } else {
+        sw.stop();
+        pathMetrics.recordHeartbeatFailure(state.primaryPath);
         _handleHeartbeatFailure('verify=false');
       }
     } catch (e) {
@@ -1322,17 +1416,68 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     // 停止心跳
     _stopHeartbeat();
 
-    // 更新状态为断开
-    final previousStatus = state.status;
-    state = state.copyWith(
-      failureReason: ConnectionFailureReason.nasOffline,
-      failureDetail: 'heartbeat_failed',
-    );
-    _setStatus(ConnectionStatus.disconnected);
+    Future.microtask(() async {
+      final ok = await _attemptFailover();
+      if (!ok) {
+        final previousStatus = state.status;
+        state = state.copyWith(
+          failureReason: ConnectionFailureReason.nasOffline,
+          failureDetail: 'heartbeat_failed',
+        );
+        _setStatus(ConnectionStatus.disconnected);
+        debugPrint(
+          '[ConnectionNotifier] 心跳失败，状态从 $previousStatus 变为 disconnected',
+        );
+        _startAutoReconnect(failureReason: ConnectionFailureReason.nasOffline);
+      }
+    });
+  }
 
-    debugPrint('[ConnectionNotifier] 心跳失败，状态从 $previousStatus 变为 disconnected');
+  Future<void> _updatePathsFromBridge() async {
+    try {
+      final info = await NasBridge.getConnectionInfo();
+      if (info == null) return;
+      final m = info as Map<dynamic, dynamic>;
+      final mask = (m['AvailablePathMask'] as int?) ?? state.availablePathMask;
+      final primary = (m['PrimaryPath'] as String?) ?? state.primaryPath;
+      state = state.copyWith(availablePathMask: mask, primaryPath: primary);
+    } catch (_) {}
+  }
 
-    // 启动自动重连
-    _startAutoReconnect(failureReason: ConnectionFailureReason.nasOffline);
+  Future<bool> _attemptFailover() async {
+    try {
+      final info = await NasBridge.getConnectionInfo();
+      if (info == null) return false;
+      final m = info as Map<dynamic, dynamic>;
+      final connectedness = m['Connectedness'] as String?;
+      if (connectedness == 'Connected' || connectedness == 'Limited') {
+        final t = m['Type'] as String?;
+        final mask = (m['AvailablePathMask'] as int?) ?? 0;
+        final primary = t == 'direct_lan'
+            ? 'direct_lan'
+            : t == 'direct_holepunch'
+            ? 'direct_holepunch'
+            : 'relay';
+        DioFactory.setBaseUrl('http://127.0.0.1:${NasBridge.proxyPort}/');
+        state = state.copyWith(primaryPath: primary, availablePathMask: mask);
+        _setStatus(ConnectionStatus.connectedRelay);
+        return true;
+      }
+      final ok = await _connectionManager.relayStrategy.ensureConnectedAsBackup(
+        forceReconnect: true,
+      );
+      if (ok) {
+        DioFactory.setBaseUrl('http://127.0.0.1:${NasBridge.proxyPort}/');
+        state = state.copyWith(
+          primaryPath: 'relay',
+          availablePathMask: state.availablePathMask | 4,
+        );
+        _setStatus(ConnectionStatus.connectedRelay);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 }

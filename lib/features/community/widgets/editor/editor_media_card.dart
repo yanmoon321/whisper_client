@@ -116,8 +116,11 @@ class EditorMediaCard extends StatelessWidget {
           key: const ValueKey('local_upload_failed'),
         );
       }
-      // NAS 文件（理论上不会有上传失败，但保留处理）
-      return _buildNasImagePlaceholder(key: const ValueKey('nas_failed'));
+      // NAS 文件上传失败（createAttachment 失败等情况）
+      // 如果有预览图，显示半透明预览图 + 失败遮罩
+      return _buildNasUploadFailedPlaceholder(
+        key: const ValueKey('nas_upload_failed'),
+      );
     }
 
     // 优先检查本地文件路径（本地图片上传完成后显示预览）
@@ -163,7 +166,7 @@ class EditorMediaCard extends StatelessWidget {
     return _buildNasImagePlaceholder(key: const ValueKey('nas_placeholder'));
   }
 
-  /// 构建 NAS 图片占位图（下载预览失败时显示）
+  /// 构建 NAS 图片占位图（预览或创建失败时显示）
   Widget _buildNasImagePlaceholder({Key? key}) {
     return Container(
       key: key,
@@ -179,7 +182,7 @@ class EditorMediaCard extends StatelessWidget {
             ),
             SizedBox(height: 4.h),
             Text(
-              '预览失败',
+              media.hasUploadError ? '添加失败' : '预览失败',
               style: TextStyle(fontSize: 18.sp, color: Colors.grey[500]),
             ),
             SizedBox(height: 8.h),
@@ -216,6 +219,82 @@ class EditorMediaCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 构建 NAS 文件上传失败占位图（有预览图时显示半透明效果）
+  Widget _buildNasUploadFailedPlaceholder({Key? key}) {
+    final data = media.thumbnailData;
+
+    // 如果有缩略图数据，显示半透明预览 + 失败遮罩
+    if (data != null && data.isNotEmpty) {
+      return Stack(
+        key: key,
+        fit: StackFit.expand,
+        children: [
+          // 背景图片（半透明）
+          Opacity(
+            opacity: 0.5,
+            child: Image.memory(
+              data,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stackTrace) =>
+                  Container(color: Colors.grey[300]),
+            ),
+          ),
+          // 失败提示 + 重试按钮
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.cloud_off, size: 36.r, color: Colors.red[400]),
+                SizedBox(height: 4.h),
+                Text(
+                  '添加失败',
+                  style: TextStyle(
+                    fontSize: 18.sp,
+                    color: Colors.red[400],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                SizedBox(height: 8.h),
+                if (onRetryTap != null)
+                  GestureDetector(
+                    onTap: onRetryTap,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16.w,
+                        vertical: 8.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(16.r),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.refresh, size: 20.r, color: Colors.white),
+                          SizedBox(width: 4.w),
+                          Text(
+                            '重试',
+                            style: TextStyle(
+                              fontSize: 20.sp,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    // 没有缩略图数据，使用默认的 NAS 占位图
+    return _buildNasImagePlaceholder(key: key);
   }
 
   /// 构建本地文件上传失败占位图

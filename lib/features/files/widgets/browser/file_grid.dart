@@ -103,7 +103,6 @@ class _FileGridItem extends StatelessWidget {
         appColors?.selectedBackground ?? const Color(0xFFE3F2FD);
     final normalBgColor = appColors?.cardBackground ?? Colors.white;
     final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
-    final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -121,9 +120,6 @@ class _FileGridItem extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isSelected ? selectedBgColor : normalBgColor,
                     borderRadius: BorderRadius.circular(32.r),
-                    border: isSelected
-                        ? Border.all(color: primaryBlue, width: 1)
-                        : null,
                   ),
                   child: Center(
                     child: item.isDirectory

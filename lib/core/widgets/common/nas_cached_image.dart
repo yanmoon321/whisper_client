@@ -1,8 +1,10 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/connection_provider.dart';
 import '../../services/image/image_cache_service.dart';
+import '../../services/image/nas_image_provider.dart';
 
 /// NAS 图片缓存组件
 ///
@@ -32,7 +34,8 @@ import '../../services/image/image_cache_service.dart';
 /// ```
 class NasCachedImage extends ConsumerStatefulWidget {
   /// 是否启用日志输出（避免 release 下噪音）
-  static bool enableLogging = kDebugMode;
+  // TODO: 调试完成后改回 false
+  static bool enableLogging = false;
 
   /// 存储空间 UUID
   final String storageUuid;
@@ -45,6 +48,15 @@ class NasCachedImage extends ConsumerStatefulWidget {
 
   /// 是否使用缩略图
   final bool thumbnail;
+
+  /// 是否优先使用原图缓存
+  ///
+  /// 当为 true 时，会先检查原图缓存是否存在：
+  /// - 如果原图已缓存，直接使用原图
+  /// - 如果原图未缓存，使用 thumbnail 参数指定的版本
+  ///
+  /// 适用场景：全屏查看器加载原图后，轮播图自动切换到原图
+  final bool preferOriginal;
 
   /// 图片填充方式
   final BoxFit? fit;
@@ -67,12 +79,15 @@ class NasCachedImage extends ConsumerStatefulWidget {
   /// 错误组件构建器
   final Widget Function(BuildContext context, Object error)? errorWidget;
 
+  final VoidCallback? onFirstFrame;
+
   const NasCachedImage({
     super.key,
     required this.storageUuid,
     required this.postUsername,
     required this.path,
     this.thumbnail = true,
+    this.preferOriginal = false,
     this.fit,
     this.width,
     this.height,
@@ -80,40 +95,37 @@ class NasCachedImage extends ConsumerStatefulWidget {
     this.memCacheHeight,
     this.placeholder,
     this.errorWidget,
+    this.onFirstFrame,
   });
 
   @override
   ConsumerState<NasCachedImage> createState() => _NasCachedImageState();
+
+  static void _log(String message) {
+    if (NasCachedImage.enableLogging) {
+      debugPrint('[NasCachedImage] $message');
+    }
+  }
 }
 
 class _NasCachedImageState extends ConsumerState<NasCachedImage> {
-  /// 请求令牌（用于竞态保护）
-  ///
-  /// 每次发起新请求时递增，异步完成后校验令牌是否匹配
-  /// 如果不匹配说明请求已过期，应丢弃结果
-  /// Requirements: 1.1
-  int _requestToken = 0;
-
-  /// 当前缓存 key
-  ///
-  /// 用于快速判断参数是否变化
-  String? _currentCacheKey;
-
-  /// 加载状态
-  bool _isLoading = true;
-
-  /// 错误信息
-  Object? _error;
-
-  /// 是否已记录 decode wait 日志（避免重复输出）
+  /// 是否已记录 decode wait 日志
   bool _loggedDecodeWait = false;
 
   /// 是否已记录 first frame 日志
   bool _loggedFirstFrame = false;
 
-  /// 生成缓存 key（用于本地缓存）
+  /// 当前是否使用原图
+  bool _usingOriginal = false;
+
+  /// 性能计时器
+  Stopwatch? _stopwatch;
+
+  /// 原图缓存事件订阅
+  StreamSubscription<String>? _originalCachedSubscription;
+
+  /// 生成缓存 key
   String get _cacheKey {
-    // 移除 path 开头的斜杠，避免双斜杠
     final normalizedPath = widget.path.startsWith('/')
         ? widget.path.substring(1)
         : widget.path;
@@ -123,202 +135,96 @@ class _NasCachedImageState extends ConsumerState<NasCachedImage> {
   @override
   void initState() {
     super.initState();
-    _currentCacheKey = _cacheKey;
+    _stopwatch = Stopwatch()..start();
 
-    _log(
-      'init key=$_cacheKey thumbnail=${widget.thumbnail} path=${widget.path}',
+    NasCachedImage._log(
+      'init [${_stopwatch!.elapsedMilliseconds}ms] key=$_cacheKey thumbnail=${widget.thumbnail}',
     );
 
-    // 同步检查内存缓存，避免闪烁
-    final cachedData = ImageCacheService.instance.getFromMemoryCacheSync(
-      _cacheKey,
-      thumbnail: widget.thumbnail,
-    );
-
-    if (cachedData != null) {
-      _log(
-        'memory hit key=$_cacheKey thumbnail=${widget.thumbnail} bytes=${cachedData.length}',
-      );
-      _isLoading = false;
-    } else {
-      _log('memory miss key=$_cacheKey thumbnail=${widget.thumbnail}');
-      _loadImage();
+    if (widget.preferOriginal) {
+      _subscribeToOriginalCached();
     }
+
+    if (widget.preferOriginal) {
+      final originalData = ImageCacheService.instance.getFromMemoryCacheSync(
+        _cacheKey,
+        thumbnail: false,
+      );
+      if (originalData != null) {
+        _usingOriginal = true;
+      }
+    }
+  }
+
+  void _subscribeToOriginalCached() {
+    _originalCachedSubscription?.cancel();
+    _originalCachedSubscription = ImageCacheService.instance.onOriginalCached
+        .listen(_onOriginalCached);
+  }
+
+  void _onOriginalCached(String key) {
+    if (key == _cacheKey && mounted && !_usingOriginal) {
+      NasCachedImage._log(
+        'original cached event received, switching to original: $key',
+      );
+      setState(() {
+        _usingOriginal = true;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _originalCachedSubscription?.cancel();
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(NasCachedImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-
-    // 检查参数是否变化
-    if (_cacheKey != _currentCacheKey) {
-      _currentCacheKey = _cacheKey;
-
-      // 参数变化，使旧请求失效
-      // Requirements: 1.4
-      _requestToken++;
-
-      // 重置日志标记
-      _loggedDecodeWait = false;
-      _loggedFirstFrame = false;
-
-      _log('update: params changed, invalidating token=$_requestToken');
-      _log(
-        '  oldKey=${_buildOldKey(oldWidget)} oldThumb=${oldWidget.thumbnail}',
-      );
-      _log('  newKey=$_cacheKey newThumb=${widget.thumbnail}');
-
-      // 同步检查内存缓存
-      final cachedData = ImageCacheService.instance.getFromMemoryCacheSync(
-        _cacheKey,
-        thumbnail: widget.thumbnail,
-      );
-
-      if (cachedData != null) {
-        _log('memory hit(update) key=$_cacheKey bytes=${cachedData.length}');
-        setState(() {
-          _isLoading = false;
-          _error = null;
-        });
-      } else {
-        _log('memory miss(update) key=$_cacheKey');
-        _loadImage();
-      }
-    }
-  }
-
-  /// 构建旧 widget 的缓存 key（用于日志）
-  String _buildOldKey(NasCachedImage oldWidget) {
-    final normalizedPath = oldWidget.path.startsWith('/')
-        ? oldWidget.path.substring(1)
-        : oldWidget.path;
-    return '${oldWidget.storageUuid}/${oldWidget.postUsername}/$normalizedPath';
-  }
-
-  /// 加载图片
-  ///
-  /// 使用请求令牌机制防止竞态条件
-  /// Requirements: 1.1, 1.2, 1.3
-  Future<void> _loadImage() async {
-    if (!mounted) return;
-
-    // 生成新的请求令牌
-    // Requirements: 1.1
-    final token = ++_requestToken;
-    final keyAtStart = _cacheKey;
-
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-
-    // 重置日志标记
     _loggedDecodeWait = false;
     _loggedFirstFrame = false;
+    _stopwatch?.reset();
 
-    _log('load start key=$keyAtStart token=$token');
-
-    try {
-      final api = ref.read(connectionProvider.notifier).api;
-      final cacheService = ImageCacheService.instance;
-
-      final data = await cacheService.getOrDownload(
-        keyAtStart,
-        thumbnail: widget.thumbnail,
-        downloader: () => api.downloadNormalFile(
-          storageUuid: widget.storageUuid,
-          postUsername: widget.postUsername,
-          path: widget.path,
-          thumbnail: widget.thumbnail,
-        ),
-      );
-
-      if (!mounted) return;
-
-      // 竞态检查：令牌和 key 都必须匹配
-      // Requirements: 1.2, 1.3
-      if (token != _requestToken || keyAtStart != _cacheKey) {
-        _log(
-          'request expired, discarding result: token=$token current=$_requestToken key=$keyAtStart',
-        );
-        return;
-      }
-
-      if (data != null) {
-        _log('load success key=$keyAtStart bytes=${data.length}');
-        setState(() => _isLoading = false);
-      } else {
-        _log('load failed(null) key=$keyAtStart');
-        setState(() {
-          _error = Exception('图片加载失败');
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      _log('load error key=$keyAtStart error=$e');
-
-      if (!mounted) return;
-
-      // 竞态检查
-      if (token != _requestToken || keyAtStart != _cacheKey) {
-        _log('request expired after error, discarding: token=$token');
-        return;
-      }
-
-      setState(() {
-        _error = e;
-        _isLoading = false;
-      });
-    }
+    if (!widget.preferOriginal) return;
+    final originalData = ImageCacheService.instance.getFromMemoryCacheSync(
+      _cacheKey,
+      thumbnail: false,
+    );
+    setState(() {
+      _usingOriginal = originalData != null;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    // 加载中
-    if (_isLoading) {
-      return _buildPlaceholder();
-    }
+    final api = ref.read(connectionProvider.notifier).api;
+    final useThumbnail = _usingOriginal ? false : widget.thumbnail;
 
-    // 加载失败
-    if (_error != null) {
-      return _buildError(_error!);
-    }
-
-    // 从缓存服务获取 bytes（不在 state 中持有）
-    // Requirements: 2.2, 2.4
-    final imageData = ImageCacheService.instance.getFromMemoryCacheSync(
-      _cacheKey,
-      thumbnail: widget.thumbnail,
-    );
-
-    if (imageData == null) {
-      // 缓存被淘汰，重新加载
-      // Requirements: 2.3
-      _log('cache evicted, reloading key=$_cacheKey');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _loadImage();
-      });
-      return _buildPlaceholder();
-    }
-
-    // 显示图片
-    return Image.memory(
-      imageData,
-      fit: widget.fit,
-      width: widget.width,
-      height: widget.height,
-      gaplessPlayback: true,
+    final provider = NasImageProvider(
+      api: api,
+      storageUuid: widget.storageUuid,
+      postUsername: widget.postUsername,
+      path: widget.path,
+      thumbnail: useThumbnail,
       cacheWidth: widget.memCacheWidth,
       cacheHeight: widget.memCacheHeight,
-      frameBuilder: _buildFrame,
-      errorBuilder: _buildImageError,
+    );
+
+    return KeyedSubtree(
+      key: ValueKey(_cacheKey),
+      child: Image(
+        image: provider,
+        fit: widget.fit,
+        width: widget.width,
+        height: widget.height,
+        gaplessPlayback: true,
+        frameBuilder: _buildFrame,
+        errorBuilder: _buildImageError,
+      ),
     );
   }
 
-  /// 构建占位组件
-  ///
-  /// 统一的占位行为，避免白闪
-  /// Requirements: 10.5
   Widget _buildPlaceholder() {
     return widget.placeholder?.call(context) ??
         Container(
@@ -335,7 +241,6 @@ class _NasCachedImageState extends ConsumerState<NasCachedImage> {
         );
   }
 
-  /// 构建错误组件
   Widget _buildError(Object error) {
     return widget.errorWidget?.call(context, error) ??
         Container(
@@ -348,75 +253,54 @@ class _NasCachedImageState extends ConsumerState<NasCachedImage> {
         );
   }
 
-  /// frameBuilder：处理解码等待状态和淡入动画
-  ///
-  /// 检测 decode wait 并统计，显示统一占位组件
-  /// 异步加载完成后使用淡入动画，避免白闪
-  /// Requirements: 5.4, 10.5
   Widget _buildFrame(
     BuildContext context,
     Widget child,
     int? frame,
     bool wasSynchronouslyLoaded,
   ) {
-    // frame == null 表示正在解码（Decode_Wait 状态）
     if (frame == null) {
-      // 记录 decode wait 统计
-      // Requirements: 5.4
       if (!_loggedDecodeWait) {
         _loggedDecodeWait = true;
-        _log('decode wait key=$_cacheKey thumbnail=${widget.thumbnail}');
-
-        // 记录到统计服务
+        NasCachedImage._log(
+          'frameBuilder: DECODE WAIT (frame=null) [${_stopwatch?.elapsedMilliseconds}ms] key=$_cacheKey',
+        );
         ImageCacheService.instance.recordDecodeWait();
       }
-
-      // 返回统一占位组件
-      // Requirements: 10.5
-      return widget.placeholder?.call(context) ??
-          Container(
-            width: widget.width,
-            height: widget.height,
-            color: Colors.grey.withValues(alpha: 0.1),
-          );
+      final placeholder = _buildPlaceholder();
+      return Stack(fit: StackFit.passthrough, children: [placeholder, child]);
     }
 
-    // 首帧已解码
     if (!_loggedFirstFrame) {
       _loggedFirstFrame = true;
-      _log(
-        'first frame key=$_cacheKey frame=$frame sync=$wasSynchronouslyLoaded',
+      widget.onFirstFrame?.call();
+      NasCachedImage._log(
+        'frameBuilder: FIRST FRAME DONE [${_stopwatch?.elapsedMilliseconds}ms] frame=$frame sync=$wasSynchronouslyLoaded key=$_cacheKey',
       );
     }
 
-    // 同步加载（内存缓存命中）不需要动画，直接显示
     if (wasSynchronouslyLoaded) {
       return child;
     }
 
-    // 异步加载使用淡入动画，避免图片突然出现的白闪
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-      builder: (context, opacity, _) => Opacity(opacity: opacity, child: child),
-    );
+    // 预取优化后，移除淡入动画以减少视觉上的"慢"
+    // return TweenAnimationBuilder<double>(
+    //   tween: Tween(begin: 0.0, end: 1.0),
+    //   duration: const Duration(milliseconds: 250),
+    //   curve: Curves.easeOut,
+    //   builder: (context, opacity, _) => Opacity(opacity: opacity, child: child),
+    // );
+
+    // 直接返回，不做任何动画
+    return child;
   }
 
-  /// 图片解码错误处理
   Widget _buildImageError(
     BuildContext context,
     Object error,
     StackTrace? stackTrace,
   ) {
-    _log('image decode error key=$_cacheKey error=$error');
+    NasCachedImage._log('image decode error key=$_cacheKey error=$error');
     return _buildError(error);
-  }
-
-  /// 日志输出（受 enableLogging 控制）
-  void _log(String message) {
-    if (NasCachedImage.enableLogging) {
-      debugPrint('[NasCachedImage] $message');
-    }
   }
 }

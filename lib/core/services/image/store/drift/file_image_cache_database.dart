@@ -81,8 +81,15 @@ class FileCacheMigrationResult {
 /// Requirements: 文件管理缓存方案 6.1
 @DriftDatabase(tables: [FileCacheEntries])
 class FileImageCacheDatabase extends _$FileImageCacheDatabase {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   FileImageCacheDatabase([QueryExecutor? executor])
-      : super(executor ?? _openConnection());
+    : super(executor ?? _openConnection());
 
   @override
   int get schemaVersion => 1;
@@ -93,9 +100,7 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
   static QueryExecutor _openConnection() {
     return driftDatabase(
       name: 'file_image_cache',
-      native: const DriftNativeOptions(
-        databasePath: _getDatabasePath,
-      ),
+      native: const DriftNativeOptions(databasePath: _getDatabasePath),
     );
   }
 
@@ -108,7 +113,7 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
   MigrationStrategy get migration {
     return MigrationStrategy(
       onCreate: (Migrator m) async {
-        debugPrint('[FileImageCacheDatabase] 创建新数据库，版本: $schemaVersion');
+        _log('[FileImageCacheDatabase] 创建新数据库，版本: $schemaVersion');
         await m.createAll();
         await _createIndexes();
 
@@ -119,14 +124,14 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
           message: '数据库创建成功',
           timestamp: DateTime.now(),
         );
-        debugPrint('[FileImageCacheDatabase] 数据库创建完成');
+        _log('[FileImageCacheDatabase] 数据库创建完成');
       },
       onUpgrade: (Migrator m, int from, int to) async {
-        debugPrint('[FileImageCacheDatabase] 开始迁移: v$from -> v$to');
+        _log('[FileImageCacheDatabase] 开始迁移: v$from -> v$to');
 
         try {
           // 当前只有 v1，暂无迁移逻辑
-          debugPrint('[FileImageCacheDatabase] 当前版本 v$from，目标版本 v$to');
+          _log('[FileImageCacheDatabase] 当前版本 v$from，目标版本 v$to');
 
           _lastMigrationResult = FileCacheMigrationResult(
             fromVersion: from,
@@ -135,10 +140,10 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
             message: '迁移成功',
             timestamp: DateTime.now(),
           );
-          debugPrint('[FileImageCacheDatabase] 迁移完成: v$from -> v$to');
+          _log('[FileImageCacheDatabase] 迁移完成: v$from -> v$to');
         } catch (e) {
-          debugPrint('[FileImageCacheDatabase] 迁移失败: $e');
-          debugPrint('[FileImageCacheDatabase] 执行降级策略：清理并重建数据库');
+          _log('[FileImageCacheDatabase] 迁移失败: $e');
+          _log('[FileImageCacheDatabase] 执行降级策略：清理并重建数据库');
           await _rebuildDatabase(m);
 
           _lastMigrationResult = FileCacheMigrationResult(
@@ -151,7 +156,7 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
         }
       },
       beforeOpen: (details) async {
-        debugPrint(
+        _log(
           '[FileImageCacheDatabase] 数据库打开: '
           'wasCreated=${details.wasCreated}, '
           'hadUpgrade=${details.hadUpgrade}, '
@@ -166,11 +171,11 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
   }
 
   Future<void> _rebuildDatabase(Migrator m) async {
-    debugPrint('[FileImageCacheDatabase] 开始重建数据库');
+    _log('[FileImageCacheDatabase] 开始重建数据库');
     await customStatement('DROP TABLE IF EXISTS file_cache_entries');
     await m.createAll();
     await _createIndexes();
-    debugPrint('[FileImageCacheDatabase] 数据库重建完成');
+    _log('[FileImageCacheDatabase] 数据库重建完成');
   }
 
   Future<void> _createIndexes() async {
@@ -189,10 +194,10 @@ class FileImageCacheDatabase extends _$FileImageCacheDatabase {
       final result = await customSelect('PRAGMA integrity_check').get();
       final status = result.first.data['integrity_check'] as String?;
       if (status != 'ok') {
-        debugPrint('[FileImageCacheDatabase] 数据库完整性检查失败: $status');
+        _log('[FileImageCacheDatabase] 数据库完整性检查失败: $status');
       }
     } catch (e) {
-      debugPrint('[FileImageCacheDatabase] 数据库完整性检查异常: $e');
+      _log('[FileImageCacheDatabase] 数据库完整性检查异常: $e');
     }
   }
 

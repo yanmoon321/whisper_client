@@ -96,6 +96,13 @@ class MigrationResult {
 /// Requirements: 12.5, 12.6
 @DriftDatabase(tables: [CacheEntries])
 class ImageCacheDatabase extends _$ImageCacheDatabase {
+  static bool enableLogging = false;
+
+  static void _log(String message) {
+    if (!enableLogging) return;
+    debugPrint(message);
+  }
+
   ImageCacheDatabase([QueryExecutor? executor])
     : super(executor ?? _openConnection());
 
@@ -145,7 +152,7 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
   MigrationStrategy get migration {
     return MigrationStrategy(
       onCreate: (Migrator m) async {
-        debugPrint('[ImageCacheDatabase] 创建新数据库，版本: $schemaVersion');
+        _log('[ImageCacheDatabase] 创建新数据库，版本: $schemaVersion');
         await m.createAll();
         // 创建索引以优化 LRU 查询
         await _createIndexes();
@@ -157,10 +164,10 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
           message: '数据库创建成功',
           timestamp: DateTime.now(),
         );
-        debugPrint('[ImageCacheDatabase] 数据库创建完成');
+        _log('[ImageCacheDatabase] 数据库创建完成');
       },
       onUpgrade: (Migrator m, int from, int to) async {
-        debugPrint('[ImageCacheDatabase] 开始迁移: v$from -> v$to');
+        _log('[ImageCacheDatabase] 开始迁移: v$from -> v$to');
 
         try {
           // 执行版本迁移
@@ -173,12 +180,12 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
             message: '迁移成功',
             timestamp: DateTime.now(),
           );
-          debugPrint('[ImageCacheDatabase] 迁移完成: v$from -> v$to');
+          _log('[ImageCacheDatabase] 迁移完成: v$from -> v$to');
         } catch (e) {
-          debugPrint('[ImageCacheDatabase] 迁移失败: $e');
+          _log('[ImageCacheDatabase] 迁移失败: $e');
 
           // 迁移失败时的降级策略：清理并重建
-          debugPrint('[ImageCacheDatabase] 执行降级策略：清理并重建数据库');
+          _log('[ImageCacheDatabase] 执行降级策略：清理并重建数据库');
           await _rebuildDatabase(m);
 
           _lastMigrationResult = MigrationResult(
@@ -192,7 +199,7 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
       },
       beforeOpen: (details) async {
         // 记录数据库打开信息
-        debugPrint(
+        _log(
           '[ImageCacheDatabase] 数据库打开: '
           'wasCreated=${details.wasCreated}, '
           'hadUpgrade=${details.hadUpgrade}, '
@@ -229,7 +236,7 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
 
     // 当前版本为 v1，无需迁移
     // 未来版本升级时在此添加迁移逻辑
-    debugPrint('[ImageCacheDatabase] 当前版本 v$from，目标版本 v$to');
+    _log('[ImageCacheDatabase] 当前版本 v$from，目标版本 v$to');
   }
 
   /// 重建数据库
@@ -238,7 +245,7 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
   /// 注意：这会丢失所有缓存索引数据，但不会丢失实际的缓存文件
   /// 缓存文件会在下次访问时重新建立索引
   Future<void> _rebuildDatabase(Migrator m) async {
-    debugPrint('[ImageCacheDatabase] 开始重建数据库');
+    _log('[ImageCacheDatabase] 开始重建数据库');
 
     // 删除所有表
     await customStatement('DROP TABLE IF EXISTS cache_entries');
@@ -249,7 +256,7 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
     // 重新创建索引
     await _createIndexes();
 
-    debugPrint('[ImageCacheDatabase] 数据库重建完成');
+    _log('[ImageCacheDatabase] 数据库重建完成');
   }
 
   /// 创建数据库索引
@@ -270,10 +277,10 @@ class ImageCacheDatabase extends _$ImageCacheDatabase {
       final result = await customSelect('PRAGMA integrity_check').get();
       final status = result.first.data['integrity_check'] as String?;
       if (status != 'ok') {
-        debugPrint('[ImageCacheDatabase] 数据库完整性检查失败: $status');
+        _log('[ImageCacheDatabase] 数据库完整性检查失败: $status');
       }
     } catch (e) {
-      debugPrint('[ImageCacheDatabase] 数据库完整性检查异常: $e');
+      _log('[ImageCacheDatabase] 数据库完整性检查异常: $e');
     }
   }
 

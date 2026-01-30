@@ -230,6 +230,8 @@ class MainActivity: FlutterActivity() {
                         } else {
                             result.success(mapOf(
                                 "type" to info.type,
+                                "primaryPath" to info.primaryPath,
+                                "availablePathMask" to info.availablePathMask,
                                 "remoteAddr" to info.remoteAddr,
                                 "isRelay" to info.isRelay,
                                 "isLan" to info.isLan,

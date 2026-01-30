@@ -400,7 +400,7 @@ class FileRepository {
 
       final api = _ref.read(connectionProvider.notifier).api;
       final resDirs = await api.getDirs(username: user);
-
+      debugPrint('[FileRepository] awqz${resDirs}');
       // 检查响应状态码，非 200 时保留缓存
       if (resDirs.statusCode != 200) {
         debugPrint(

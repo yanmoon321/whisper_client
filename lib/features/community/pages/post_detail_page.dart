@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/widgets/common/app_bar_icon_button.dart';
+import '../../../core/widgets/common/app_avatar.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../models/post.dart';
@@ -11,6 +13,7 @@ import '../models/comment.dart';
 import '../providers/post_detail_provider.dart';
 import '../providers/post_detail_state.dart';
 import '../providers/community_provider.dart';
+import '../providers/user_profile_provider.dart';
 import '../widgets/detail/attachment_list.dart';
 import '../widgets/detail/media_carousel.dart';
 import '../widgets/detail/post_content_section.dart';
@@ -70,123 +73,104 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
-    final state = ref.watch(postDetailProvider);
-    final post = state.post ?? widget.post;
+    final uiState = ref.watch(
+      postDetailProvider.select((s) => s.copyWith(currentMediaIndex: 0)),
+    );
+    final post = uiState.post?.id == widget.post.id
+        ? uiState.post!
+        : widget.post;
 
-    return Scaffold(
-      backgroundColor: appColors?.scaffoldBackground,
-      // 禁止 Scaffold 响应键盘弹出调整布局
-      // 这样弹出评论弹窗时，底部栏不会因键盘而移动
-      resizeToAvoidBottomInset: false,
-      body: Column(
-        children: [
-          // 顶部导航栏
-          _buildAppBar(context, post, appColors),
-          // 内容区域
-          Expanded(child: _buildContent(context, post, state, appColors)),
-          // 底部互动栏
-          _buildBottomBar(context, state, appColors),
-        ],
+    return WillPopScope(
+      onWillPop: () async {
+        ref.read(postDetailProvider.notifier).resetCurrentMediaIndex();
+        return true;
+      },
+      child: Scaffold(
+        backgroundColor: appColors?.scaffoldBackground,
+        // 禁止 Scaffold 响应键盘弹出调整布局
+        // 这样弹出评论弹窗时，底部栏不会因键盘而移动
+        resizeToAvoidBottomInset: false,
+        appBar: _buildAppBar(context, post, appColors),
+        body: Column(
+          children: [
+            // 内容区域
+            Expanded(child: _buildContent(context, post, uiState, appColors)),
+            // 底部互动栏
+            _buildBottomBar(context, uiState, appColors),
+          ],
+        ),
       ),
     );
   }
 
   /// 构建顶部导航栏
-  Widget _buildAppBar(BuildContext context, Post post, AppColors? appColors) {
+  PreferredSizeWidget _buildAppBar(
+    BuildContext context,
+    Post post,
+    AppColors? appColors,
+  ) {
     // 获取当前登录用户名
     final currentUsername = ref.watch(authProvider).username;
+    final currentNickname = ref.watch(authProvider).nickname;
+    final currentAvatarPath = ref.watch(authProvider).avatarPath;
     // 判断是否是当前用户发布的帖子
     final isOwnPost =
         currentUsername != null && currentUsername == post.postUsername;
+    final resolvedAvatar = isOwnPost ? currentAvatarPath : post.authorAvatar;
+    final resolvedName = isOwnPost
+        ? ((currentNickname?.trim().isNotEmpty == true)
+              ? currentNickname!.trim()
+              : post.postUsername)
+        : post.postUsername;
 
-    return Container(
-      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
-      color: appColors?.scaffoldBackground,
-      child: SizedBox(
-        height: 112.h,
+    return AppBar(
+      backgroundColor: appColors?.scaffoldBackground,
+      elevation: 0,
+      toolbarHeight: 112.h,
+      leadingWidth: 72.w,
+      leading: Padding(
+        padding: EdgeInsets.only(left: 20.w),
+        //返回按钮
+        child: CommonBackButton(
+          onPressed: () => Navigator.pop(context),
+          color: appColors?.iconColor,
+          size: 46.r,
+          padding: EdgeInsets.zero,
+        ),
+      ),
+      titleSpacing: 0,
+      title: GestureDetector(
+        onTap: () => _navigateToUserProfile(post.postUsername),
+        behavior: HitTestBehavior.opaque,
         child: Row(
           children: [
-            // 返回按钮
-            IconButton(
-              icon: Icon(Icons.arrow_back, color: appColors?.iconColor),
-              onPressed: () => Navigator.pop(context),
-            ),
-            // 作者信息
+            SizedBox(width: 16.w),
+            // 头像
+            AppAvatar(avatar: resolvedAvatar, size: 64.r),
+            SizedBox(width: 16.w),
             Expanded(
-              child: GestureDetector(
-                onTap: () => _navigateToUserProfile(post.postUsername),
-                behavior: HitTestBehavior.opaque,
-                child: Row(
-                  children: [
-                    ClipOval(
-                      child: SizedBox(
-                        width: 64.r,
-                        height: 64.r,
-                        child: Container(
-                          color: appColors?.cardBackground,
-                          child: Icon(
-                            Icons.person,
-                            size: 32.r,
-                            color: appColors?.secondaryIconColor,
-                          ),
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: 16.w),
-                    Expanded(
-                      child: Text(
-                        post.postUsername,
-                        style: TextStyle(
-                          fontSize: 28.sp,
-                          fontWeight: FontWeight.w500,
-                          color: appColors?.defaultTextColor,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            // 关注按钮
-            TextButton(
-              onPressed: _handleFollow,
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.symmetric(horizontal: 24.w),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
               child: Text(
-                '关注',
+                resolvedName,
                 style: TextStyle(
                   fontSize: 28.sp,
-                  color: appColors?.primaryBlue,
                   fontWeight: FontWeight.w500,
+                  color: appColors?.defaultTextColor,
                 ),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            // 分享按钮
-            IconButton(
-              icon: Icon(
-                Icons.share_outlined,
-                color: appColors?.iconColor,
-                size: 44.r,
-              ),
-              onPressed: _handleShare,
-            ),
-            // 删除按钮（仅当前用户发布的帖子显示）
-            if (isOwnPost)
-              IconButton(
-                icon: Icon(
-                  Icons.delete_outline,
-                  color: appColors?.iconColor,
-                  size: 44.r,
-                ),
-                onPressed: () => _handleDelete(context, post, appColors),
-              ),
           ],
         ),
       ),
+      actions: [
+        // 关注按钮
+        _buildFollowButton(appColors),
+        IconButton(
+          icon: Icon(Icons.more_horiz, color: appColors?.iconColor, size: 44.r),
+          onPressed: () =>
+              _showMoreActions(context, post, isOwnPost, appColors),
+        ),
+      ],
     );
   }
 
@@ -204,8 +188,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. 媒体轮播区域（仅图片/视频）
-            _buildMediaSection(post, state, appColors),
+            _buildMediaSectionWithIndicator(context, post, appColors),
             // 2. 标题
             SizedBox(height: 24.h),
             PostTitle(title: post.title),
@@ -267,83 +250,90 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     AppToast.info('附件下载功能开发中');
   }
 
-  /// 构建媒体区域（独立处理加载状态）
-  /// 仅显示轮播图附件（图片/视频）
-  Widget _buildMediaSection(
+  /// 构建媒体区域（独立处理加载状态），仅显示轮播图附件并包含指示器
+  Widget _buildMediaSectionWithIndicator(
+    BuildContext context,
     Post post,
-    PostDetailState state,
     AppColors? appColors,
   ) {
-    // 检查 state 中的附件是否属于当前帖子
-    // 如果 state.post 为空或 ID 不匹配，说明附件数据是旧的，需要显示 loading
-    final isCurrentPost = state.post?.id == post.id;
-    final carousels = state.carouselAttachments;
-    final hasValidCarousels = isCurrentPost && carousels.isNotEmpty;
-
-    // 计算动态高度：最小 30%，最大 60% 屏幕高度
-    final screenHeight = MediaQuery.of(context).size.height;
-    final screenWidth = MediaQuery.of(context).size.width;
-    final minHeight = screenHeight * 0.3;
-    final maxHeight = screenHeight * 0.6;
-
-    // 根据封面图比例计算高度（如果有的话）
-    double mediaHeight = screenHeight * 0.5; // 默认 50%
-    final coverWidth = post.coverWidth;
-    final coverHeight = post.coverHeight;
-    if (coverWidth != null &&
-        coverHeight != null &&
-        coverWidth > 0 &&
-        coverHeight > 0) {
-      // 按图片原始比例计算高度
-      final aspectRatio = coverWidth / coverHeight;
-      mediaHeight = screenWidth / aspectRatio;
-      // 限制在 30%-70% 之间
-      mediaHeight = mediaHeight.clamp(minHeight, maxHeight);
-    }
-
-    // 正在加载或附件数据不属于当前帖子
-    if (state.isLoading || !isCurrentPost) {
-      // 如果帖子有封面图，说明有媒体内容，显示加载占位
-      if (post.coverImage.isNotEmpty) {
-        return Container(
-          height: mediaHeight,
-          color: appColors?.cardBackground,
-          child: Center(
-            child: SizedBox(
-              width: 64.r,
-              height: 64.r,
-              child: CircularProgressIndicator(
-                strokeWidth: 4,
-                color: appColors?.primaryBlue,
-              ),
+    return Consumer(
+      builder: (context, ref, _) {
+        final mediaState = ref.watch(
+          postDetailProvider.select(
+            (s) => (
+              isLoading: s.isLoading,
+              postId: s.post?.id,
+              attachments: s.carouselAttachments,
+              currentIndex: s.currentMediaIndex,
             ),
           ),
         );
-      }
-      // 没有封面图，可能没有媒体，不显示占位
-      return const SizedBox.shrink();
-    }
 
-    // 有轮播图附件时显示媒体轮播
-    if (hasValidCarousels) {
-      return SizedBox(
-        height: mediaHeight,
-        child: MediaCarousel(
-          items: carousels,
-          postUsername: post.postUsername,
-          storageUuid: post.storageUuid,
-          currentIndex: state.currentMediaIndex,
-          onIndexChanged: (index) {
-            ref.read(postDetailProvider.notifier).setCurrentMediaIndex(index);
-          },
-          onItemTap: (index, item) =>
-              _handleMediaTap(context, carousels, index, item),
-        ),
-      );
-    }
+        final isCurrentPost = mediaState.postId == post.id;
+        final carousels = mediaState.attachments;
+        final hasValidCarousels = isCurrentPost && carousels.isNotEmpty;
 
-    // 没有轮播图附件，不显示媒体区域
-    return const SizedBox.shrink();
+        final screenHeight = MediaQuery.of(context).size.height;
+        final screenWidth = MediaQuery.of(context).size.width;
+        final minHeight = screenHeight * 0.2;
+        final maxHeight = screenHeight * 0.7;
+
+        double mediaHeight = screenHeight * 0.7;
+        final coverWidth = post.coverWidth;
+        final coverHeight = post.coverHeight;
+        if (coverWidth != null &&
+            coverHeight != null &&
+            coverWidth > 0 &&
+            coverHeight > 0) {
+          final aspectRatio = coverWidth / coverHeight;
+          mediaHeight = screenWidth / aspectRatio;
+          mediaHeight = mediaHeight.clamp(minHeight, maxHeight);
+        }
+
+        if (mediaState.isLoading || !isCurrentPost) {
+          return SizedBox(
+            height: mediaHeight,
+            child: Container(color: appColors?.cardBackground ?? Colors.black),
+          );
+        }
+
+        if (!hasValidCarousels) {
+          return const SizedBox.shrink();
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: mediaHeight,
+              child: MediaCarousel(
+                items: carousels,
+                postUsername: post.postUsername,
+                storageUuid: post.storageUuid,
+                currentIndex: mediaState.currentIndex,
+                showIndicator: false,
+                onIndexChanged: (index) {
+                  ref
+                      .read(postDetailProvider.notifier)
+                      .setCurrentMediaIndex(index);
+                },
+                onItemTap: (index, item) =>
+                    _handleMediaTap(context, carousels, index, item),
+              ),
+            ),
+            if (carousels.length > 1) ...[
+              SizedBox(height: 16.h),
+              MediaCarousel.buildIndicator(
+                itemCount: carousels.length,
+                currentIndex: mediaState.currentIndex,
+                activeColor: appColors?.primaryBlue,
+                inactiveColor: appColors?.hintText?.withValues(alpha: 0.3),
+              ),
+            ],
+          ],
+        );
+      },
+    );
   }
 
   /// 构建底部互动栏
@@ -605,6 +595,135 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     AppToast.info('关注功能开发中');
   }
 
+  /// 构建关注按钮
+  ///
+  /// 未关注：蓝色圆角边框 + "关注" 文字
+  /// 已关注：蓝色圆形对钩图标 + "已关注" 文字（无边框）
+  Widget _buildFollowButton(AppColors? appColors) {
+    // TODO: 从状态获取是否已关注
+    final isFollowed = false;
+
+    if (isFollowed) {
+      // 已关注状态
+      return Padding(
+        padding: EdgeInsets.only(right: 8.w),
+        child: GestureDetector(
+          onTap: _handleFollow,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 32.r,
+                height: 32.r,
+                decoration: BoxDecoration(
+                  color: appColors?.primaryBlue ?? Colors.blue,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.check, size: 20.r, color: Colors.white),
+              ),
+              SizedBox(width: 8.w),
+              Text(
+                '已关注',
+                style: TextStyle(
+                  fontSize: 28.sp,
+                  color: appColors?.primaryBlue,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      // 未关注状态：蓝色边框 + 蓝色文字
+      return Padding(
+        padding: EdgeInsets.only(right: 8.w),
+        child: GestureDetector(
+          onTap: _handleFollow,
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 8.h),
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(32.r),
+              border: Border.all(
+                color: appColors?.primaryBlue ?? Colors.blue,
+                width: 1,
+              ),
+            ),
+            child: Text(
+              '关注',
+              style: TextStyle(
+                fontSize: 26.sp,
+                color: appColors?.primaryBlue,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _showMoreActions(
+    BuildContext context,
+    Post post,
+    bool isOwnPost,
+    AppColors? appColors,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: appColors?.scaffoldBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: Icon(
+                    Icons.share_outlined,
+                    color: appColors?.iconColor,
+                  ),
+                  title: Text(
+                    '分享',
+                    style: TextStyle(
+                      fontSize: 28.sp,
+                      color: appColors?.defaultTextColor,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _handleShare();
+                  },
+                ),
+                if (isOwnPost)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.delete_outline,
+                      color: Colors.red,
+                    ),
+                    title: Text(
+                      '删除',
+                      style: TextStyle(fontSize: 28.sp, color: Colors.red),
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _handleDelete(context, post, appColors);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// 处理分享
   void _handleShare() {
     AppToast.info('分享功能开发中');
@@ -668,8 +787,10 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     if (!mounted) return;
 
     if (result.success) {
-      // 删除成功，刷新社区列表并返回
-      ref.read(communityProvider.notifier).refreshPosts();
+      // 删除成功，从列表中移除帖子（不刷新整个列表，保持滚动位置）
+      ref.read(communityProvider.notifier).removePost(post.id);
+      // 同时从个人主页列表中移除（如果用户在个人主页删除的）
+      ref.read(userProfileProvider.notifier).removePost(post.id);
       AppToast.success('帖子已删除');
       Navigator.pop(this.context);
     } else {
