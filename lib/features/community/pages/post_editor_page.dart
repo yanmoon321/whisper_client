@@ -116,7 +116,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
         onPressed: () => _handleClose(context),
       ),
       actions: [
-        // 发布按钮
+        // 发布/保存按钮
         Consumer(
           builder: (context, ref, child) {
             final isPublishing = ref.watch(
@@ -125,6 +125,12 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
             final canPublish = ref.watch(
               postEditorProvider.select((s) => s.canPublish),
             );
+            final visibility = ref.watch(
+              postEditorProvider.select((s) => s.visibility),
+            );
+            // 公开帖子显示"发布"，私密帖子显示"保存"
+            final isPublic = visibility == PostVisibility.public;
+            final buttonText = isPublic ? '发布' : '保存';
 
             return Padding(
               padding: EdgeInsets.only(right: 16.w),
@@ -144,7 +150,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
                       )
                     else
                       Icon(
-                        Icons.send,
+                        isPublic ? Icons.send : Icons.save_outlined,
                         size: 40.r,
                         color: canPublish
                             ? appColors?.defaultTextColor
@@ -152,7 +158,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
                       ),
                     SizedBox(width: 8.w),
                     Text(
-                      '发布',
+                      buttonText,
                       style: TextStyle(
                         fontSize: 32.sp,
                         color: canPublish
@@ -800,14 +806,16 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
 
   /// 发布帖子
   Future<void> _publish() async {
-    final success = await ref.read(postEditorProvider.notifier).publish();
+    final result = await ref.read(postEditorProvider.notifier).publish();
     if (mounted) {
-      if (success) {
-        AppToast.success('发布成功');
-        Navigator.pop(context, true);
+      if (result.success) {
+        AppToast.success(result.message);
       } else {
-        final error = ref.read(postEditorProvider).error;
-        AppToast.error(error ?? '发布失败');
+        AppToast.error(result.message);
+      }
+      // 帖子已保存到本地时退出页面（无论广播成功与否）
+      if (result.saved) {
+        Navigator.pop(context, true); // 返回 true 表示需要刷新列表
       }
     }
   }

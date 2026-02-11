@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter_svg/svg.dart' show SvgPicture;
 import '../../../core/services/toast/app_toast.dart';
+import '../widgets/common/frosted_folder_icon.dart';
 import '../../../core/theme/app_colors.dart';
 import '../data/repositories/file_repository.dart';
 import '../models/file_node.dart';
@@ -471,11 +472,7 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
       height: 60.h,
       child: Center(
         child: node.isDirectory
-            ? SvgPicture.asset(
-                'assets/icons/folder_icon.svg',
-                width: 72.w,
-                height: 60.h,
-              )
+            ? AppFolderIcon(size: 60.r)
             : Builder(
                 builder: (context) {
                   final (iconData, iconColor) = FileFormatUtils.getFileIcon(

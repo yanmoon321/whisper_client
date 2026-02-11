@@ -18,21 +18,8 @@ class ResourceMonitor extends StatelessWidget {
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
 
-    return Container(
+    return Padding(
       padding: EdgeInsets.all(32.w),
-      decoration: BoxDecoration(
-        color: appColors?.elevatedCardBackground ?? Colors.white,
-        borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: (appColors?.iconColor ?? Colors.black).withValues(
-              alpha: 0.05,
-            ),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
       child: Column(
         children: [
           // CPU、内存、GPU 圆形进度指示器

@@ -11,18 +11,23 @@ import '../../../../core/widgets/common/app_avatar.dart';
 import '../../../../core/widgets/common/nas_cached_image.dart';
 import '../../../files/utils/file_format_utils.dart';
 import '../../models/post.dart';
+import '../../models/post_card_data.dart';
 
 /// 帖子卡片组件
 /// 用于社区主页、个人主页、搜索结果等场景
 /// 显示封面图、标题、作者头像+用户名、点赞、积分/价格
+///
+/// 支持两种数据源：
+/// - Post（本地帖子）
+/// - PublicPost（公共帖子，来自 P2P 网络）
 ///
 /// 预取优化：
 /// - 加载封面缩略图时，后台预取同路径的原图
 /// - 使用 ImageCacheService.prefetch 不阻塞 UI
 /// - 预取优先级低于当前显示的图片
 class PostCard extends ConsumerStatefulWidget {
-  /// 帖子数据
-  final Post post;
+  /// 帖子数据（实现 PostCardData 接口）
+  final PostCardData data;
 
   /// 点击卡片回调
   final VoidCallback? onTap;
@@ -38,12 +43,31 @@ class PostCard extends ConsumerStatefulWidget {
 
   const PostCard({
     super.key,
-    required this.post,
+    required this.data,
     this.onTap,
     this.onLikeTap,
     this.onAuthorTap,
     this.enableOriginalPrefetch = true,
   });
+
+  /// 从 Post 创建卡片（便捷构造函数）
+  factory PostCard.fromPost({
+    Key? key,
+    required Post post,
+    VoidCallback? onTap,
+    VoidCallback? onLikeTap,
+    VoidCallback? onAuthorTap,
+    bool enableOriginalPrefetch = true,
+  }) {
+    return PostCard(
+      key: key,
+      data: post,
+      onTap: onTap,
+      onLikeTap: onLikeTap,
+      onAuthorTap: onAuthorTap,
+      enableOriginalPrefetch: enableOriginalPrefetch,
+    );
+  }
 
   @override
   ConsumerState<PostCard> createState() => _PostCardState();
@@ -64,8 +88,8 @@ class _PostCardState extends ConsumerState<PostCard> {
   void didUpdateWidget(PostCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 如果帖子数据变化，重置预取状态
-    if (oldWidget.post.id != widget.post.id ||
-        oldWidget.post.coverImage != widget.post.coverImage) {
+    if (oldWidget.data.postId != widget.data.postId ||
+        oldWidget.data.postCoverImagePath != widget.data.postCoverImagePath) {
       _hasPrefetched = false;
       _schedulePrefetch();
     }
@@ -78,11 +102,11 @@ class _PostCardState extends ConsumerState<PostCard> {
   void _schedulePrefetch() {
     if (!widget.enableOriginalPrefetch || _hasPrefetched) return;
 
-    final uuid = widget.post.storageUuid;
-    if (widget.post.coverImage.isEmpty ||
-        uuid == null ||
-        uuid.isEmpty ||
-        widget.post.postUsername.isEmpty) {
+    // 公共帖子暂不支持预取（路径格式不同）
+    if (widget.data.isPublicPost) return;
+
+    final uuid = widget.data.postStorageUuid;
+    if (!widget.data.hasCoverImage || uuid == null || uuid.isEmpty) {
       return;
     }
 
@@ -100,14 +124,15 @@ class _PostCardState extends ConsumerState<PostCard> {
   /// 使用 ImageCacheService.prefetch 后台下载原图
   /// 不阻塞 UI，预取失败也不影响用户体验
   void _prefetchOriginalImage() {
-    final uuid = widget.post.storageUuid;
-    if (uuid == null || uuid.isEmpty) return;
+    final uuid = widget.data.postStorageUuid;
+    final coverPath = widget.data.postCoverImagePath;
+    if (uuid == null || uuid.isEmpty || coverPath == null) return;
 
     // 构建缓存 key（与 NasCachedImage 保持一致）
     final cacheKey = NasPathUtils.buildKey(
       storageUuid: uuid,
-      username: widget.post.postUsername,
-      path: widget.post.coverImage,
+      username: widget.data.postAuthorName,
+      path: coverPath,
     );
 
     // 检查 ImageCacheService 是否已初始化
@@ -173,8 +198,8 @@ class _PostCardState extends ConsumerState<PostCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildTitle(appColors),
-                    // 附件列表预览（如果有附件）
-                    if (widget.post.attachments.isNotEmpty) ...[
+                    // 附件列表预览（如果有附件，公共帖子无附件）
+                    if (widget.data.postAttachments.isNotEmpty) ...[
                       SizedBox(height: 12.h),
                       _buildAttachmentPreview(appColors),
                     ],
@@ -194,12 +219,8 @@ class _PostCardState extends ConsumerState<PostCard> {
 
   /// 构建封面图
   Widget _buildCoverImage(BuildContext context, AppColors? appColors) {
-    // 检查必要参数
-    final uuid = widget.post.storageUuid;
-    if (widget.post.coverImage.isEmpty ||
-        uuid == null ||
-        uuid.isEmpty ||
-        widget.post.postUsername.isEmpty) {
+    // 检查是否有封面图
+    if (!widget.data.hasCoverImage) {
       return const SizedBox.shrink();
     }
 
@@ -208,38 +229,81 @@ class _PostCardState extends ConsumerState<PostCard> {
 
     return Stack(
       children: [
-        // 封面图 - 使用 NasCachedImage 通过 Dio 下载（支持 Relay 模式）
-        // 使用 AspectRatio 根据封面图实际比例动态计算高度（瀑布流效果）
+        // 封面图 - 根据帖子类型使用不同的加载方式
         AspectRatio(
-          aspectRatio: 1 / widget.post.coverAspectRatio,
-          child: NasCachedImage(
-            storageUuid: uuid,
-            postUsername: widget.post.postUsername,
-            path: widget.post.coverImage,
-            thumbnail: true,
-            fit: BoxFit.cover,
-            width: double.infinity,
-            memCacheWidth: 400,
-            placeholder: (context) => Container(color: placeholderColor),
-            errorWidget: (context, error) => Container(
-              color: placeholderColor,
-              child: Icon(
-                Icons.image_not_supported_outlined,
-                size: 56.r,
-                color: (appColors?.hintText ?? const Color(0xFF86909C))
-                    .withValues(alpha: 0.45),
-              ),
-            ),
-          ),
+          aspectRatio: 1 / widget.data.postCoverAspectRatio,
+          child: widget.data.isPublicPost
+              ? _buildPublicPostCover(placeholderColor, appColors)
+              : _buildLocalPostCover(placeholderColor, appColors),
         ),
         // 视频时长指示器
-        if (widget.post.duration != null && widget.post.duration!.isNotEmpty)
+        if (widget.data.postDuration != null &&
+            widget.data.postDuration!.isNotEmpty)
           Positioned(
             bottom: 16.h,
             left: 16.w,
-            child: _buildDurationBadge(widget.post.duration!),
+            child: _buildDurationBadge(widget.data.postDuration!),
           ),
       ],
+    );
+  }
+
+  /// 构建本地帖子封面图（使用 NasCachedImage）
+  Widget _buildLocalPostCover(Color placeholderColor, AppColors? appColors) {
+    final uuid = widget.data.postStorageUuid;
+    final coverPath = widget.data.postCoverImagePath;
+    if (uuid == null || coverPath == null) {
+      return Container(color: placeholderColor);
+    }
+
+    return NasCachedImage(
+      storageUuid: uuid,
+      postUsername: widget.data.postAuthorName,
+      path: coverPath,
+      thumbnail: true,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      memCacheWidth: 400,
+      placeholder: (context) => Container(color: placeholderColor),
+      errorWidget: (context, error) => Container(
+        color: placeholderColor,
+        child: Icon(
+          Icons.image_not_supported_outlined,
+          size: 56.r,
+          color: (appColors?.hintText ?? const Color(0xFF86909C)).withValues(
+            alpha: 0.45,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 构建公共帖子封面图（使用绝对路径下载）
+  Widget _buildPublicPostCover(Color placeholderColor, AppColors? appColors) {
+    final coverPath = widget.data.postCoverImagePath;
+    if (coverPath == null) {
+      return Container(color: placeholderColor);
+    }
+
+    // 公共帖子使用绝对路径下载，通过 NasCachedImage 的 absolutePath 模式
+    // 公共帖子没有缩略图，使用原图
+    return NasCachedImage.absolutePath(
+      path: coverPath,
+      thumbnail: false,
+      fit: BoxFit.cover,
+      width: double.infinity,
+      memCacheWidth: 400,
+      placeholder: (context) => Container(color: placeholderColor),
+      errorWidget: (context, error) => Container(
+        color: placeholderColor,
+        child: Icon(
+          Icons.image_not_supported_outlined,
+          size: 56.r,
+          color: (appColors?.hintText ?? const Color(0xFF86909C)).withValues(
+            alpha: 0.45,
+          ),
+        ),
+      ),
     );
   }
 
@@ -268,7 +332,7 @@ class _PostCardState extends ConsumerState<PostCard> {
   /// 构建标题
   Widget _buildTitle(AppColors? appColors) {
     return Text(
-      widget.post.title,
+      widget.data.postTitle,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
@@ -283,7 +347,7 @@ class _PostCardState extends ConsumerState<PostCard> {
   /// 构建附件列表预览
   /// 最多显示 3 个附件，超出显示 "..."
   Widget _buildAttachmentPreview(AppColors? appColors) {
-    final attachments = widget.post.attachments;
+    final attachments = widget.data.postAttachments;
     final displayCount = attachments.length > 3 ? 3 : attachments.length;
     final hasMore = attachments.length > 3;
 
@@ -336,13 +400,13 @@ class _PostCardState extends ConsumerState<PostCard> {
   /// 不显示标签
   Widget _buildMetaInfo(AppColors? appColors) {
     // 优先显示积分
-    if (widget.post.attachmentCost > 0) {
+    if (widget.data.postAttachmentCost > 0) {
       return Row(
         children: [
           Icon(Icons.diamond_outlined, color: Colors.amber, size: 30.sp),
           SizedBox(width: 8.w),
           Text(
-            '${widget.post.attachmentCost}',
+            '${widget.data.postAttachmentCost}',
             style: TextStyle(
               color: Colors.amber,
               fontSize: 26.sp,
@@ -354,9 +418,10 @@ class _PostCardState extends ConsumerState<PostCard> {
     }
 
     // 其次显示价格
-    if (widget.post.price != null && widget.post.price! > 0) {
+    final price = widget.data.postPrice;
+    if (price != null && price > 0) {
       return Text(
-        '¥ ${widget.post.price}',
+        '¥ $price',
         style: TextStyle(
           color: const Color(0xFFFF7D00),
           fontSize: 26.sp,
@@ -373,17 +438,27 @@ class _PostCardState extends ConsumerState<PostCard> {
   Widget _buildStats(AppColors? appColors) {
     final statsColor =
         appColors?.hintText ?? const Color.fromARGB(255, 169, 200, 237);
-    final authUsername = ref.watch(authProvider.select((s) => s.username));
-    final authNickname = ref.watch(authProvider.select((s) => s.nickname));
-    final authAvatarPath = ref.watch(authProvider.select((s) => s.avatarPath));
-    final isMe =
-        authUsername != null && authUsername == widget.post.postUsername;
-    final resolvedAvatar = isMe ? authAvatarPath : widget.post.authorAvatar;
-    final resolvedName = isMe
-        ? ((authNickname?.trim().isNotEmpty == true)
-              ? authNickname!.trim()
-              : widget.post.postUsername)
-        : widget.post.postUsername;
+
+    // 公共帖子不需要检查是否是当前用户
+    String resolvedName = widget.data.postAuthorName;
+    String? resolvedAvatar = widget.data.postAuthorAvatar;
+
+    // 本地帖子检查是否是当前用户，显示最新的昵称和头像
+    if (!widget.data.isPublicPost) {
+      final authUsername = ref.watch(authProvider.select((s) => s.username));
+      final authNickname = ref.watch(authProvider.select((s) => s.nickname));
+      final authAvatarPath = ref.watch(
+        authProvider.select((s) => s.avatarPath),
+      );
+      final isMe =
+          authUsername != null && authUsername == widget.data.postAuthorName;
+      if (isMe) {
+        resolvedAvatar = authAvatarPath;
+        resolvedName = (authNickname?.trim().isNotEmpty == true)
+            ? authNickname!.trim()
+            : widget.data.postAuthorName;
+      }
+    }
 
     return Row(
       children: [
@@ -409,7 +484,7 @@ class _PostCardState extends ConsumerState<PostCard> {
             Icon(Icons.visibility_outlined, size: 34.sp, color: statsColor),
             SizedBox(width: 6.w),
             Text(
-              _formatCount(widget.post.views),
+              _formatCount(widget.data.postViews),
               style: TextStyle(fontSize: 24.sp, color: statsColor),
             ),
           ],

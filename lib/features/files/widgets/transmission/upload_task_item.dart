@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/transfer_task.dart';
+import '../../utils/file_format_utils.dart';
 
 class UploadTaskItem extends StatelessWidget {
   final TransferTask task;
@@ -146,7 +147,7 @@ class UploadTaskItem extends StatelessWidget {
   /// 构建元信息行
   Widget _buildMetaRow(BuildContext context) {
     final appColors = AppColors.of(context);
-    final sizeStr = _formatSize(task.fileSize);
+    final sizeStr = FileFormatUtils.formatBytes(task.fileSize);
 
     if (task.status == TransferStatus.uploading ||
         task.status == TransferStatus.pending) {
@@ -276,16 +277,6 @@ class UploadTaskItem extends StatelessWidget {
         ext.endsWith('.gif') ||
         ext.endsWith('.webp') ||
         ext.endsWith('.bmp');
-  }
-
-  /// 格式化文件大小
-  String _formatSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)}KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / 1024 / 1024).toStringAsFixed(0)}MB';
-    }
-    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(1)}GB';
   }
 
   /// 估算剩余时间

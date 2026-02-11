@@ -96,11 +96,22 @@ dev_dependencies:
   
   # Drift 代码生成
   drift_dev: ^2.27.0
+  
+  # App 图标生成
+  flutter_launcher_icons: ^0.14.3
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
 # The following section is specific to Flutter packages.
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  image_path: "assets/icons/wxbappicon.png"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icons/wxbappicon.png"
+
 flutter:
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
@@ -116,6 +127,9 @@ flutter:
       - assets/images/message/
       - assets/images/home/
       - assets/icons/
+      - assets/application_tool/
+      - assets/quick_application/
+      - assets/community_icon/
   # 使用系统默认字体，不再内置自定义字体（减少约 38MB 包体积，加快启动速度）
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

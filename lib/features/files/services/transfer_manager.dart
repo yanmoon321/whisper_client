@@ -1,5 +1,4 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/services/nas/nas_bridge.dart';
 import '../models/transfer_task.dart';
 import 'file_uploader.dart';
 import 'dart:io';
@@ -63,13 +62,7 @@ class TransferManager extends Notifier<List<TransferTask>> {
       debugPrint('[TransferManager] 本地存储中的 PeerID: $peerId');
     }
 
-    // 如果还是没有，使用默认 PeerID（临时方案）
     if (peerId == null || peerId.isEmpty) {
-      peerId = NasBridge.defaultNasPeerId;
-      debugPrint('[TransferManager] 使用默认 PeerID: $peerId');
-    }
-
-    if (peerId.isEmpty) {
       debugPrint('[TransferManager] 警告: 未找到 NAS PeerID，跳过存储初始化');
       debugPrint('[TransferManager] 提示: 请确保登录时服务器返回了 naspeerid 字段');
       return;

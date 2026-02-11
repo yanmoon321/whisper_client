@@ -1,3 +1,5 @@
+import 'post_card_data.dart';
+
 /// 帖子可见性枚举
 enum PostVisibility {
   public,
@@ -82,7 +84,7 @@ class PostAttachmentBrief {
 }
 
 /// 帖子模型 - 匹配后端API返回格式
-class Post {
+class Post implements PostCardData {
   final String id;
   final String postUsername;
 
@@ -328,4 +330,75 @@ class Post {
   String toString() {
     return 'Post(id: $id, title: $title, postUsername: $postUsername)';
   }
+
+  // ==================== PostCardData 接口实现 ====================
+
+  @override
+  String get postId => id;
+
+  @override
+  String get postTitle => title;
+
+  @override
+  String get postAuthorName => postUsername;
+
+  @override
+  String? get postCoverImagePath => coverImage.isNotEmpty ? coverImage : null;
+
+  @override
+  String? get postStorageUuid => storageUuid;
+
+  @override
+  double get postCoverAspectRatio => coverAspectRatio;
+
+  @override
+  int get postViews => views;
+
+  @override
+  int get postLikes => likes;
+
+  @override
+  int get postAttachmentCost => attachmentCost;
+
+  @override
+  int? get postPrice => price;
+
+  @override
+  String? get postDuration => duration;
+
+  @override
+  List<PostAttachmentBrief> get postAttachments => attachments;
+
+  @override
+  String? get postAuthorAvatar => authorAvatar;
+
+  @override
+  bool get isPublicPost => false;
+
+  @override
+  bool get hasCoverImage =>
+      coverImage.isNotEmpty &&
+      storageUuid != null &&
+      storageUuid!.isNotEmpty &&
+      postUsername.isNotEmpty;
+
+  // ==================== 详情页所需字段 ====================
+
+  @override
+  String get postContent => content;
+
+  @override
+  List<String> get postTags => tags;
+
+  @override
+  String? get postLocationName => postPosition;
+
+  @override
+  DateTime get postCreatedAt => createdAt;
+
+  @override
+  int? get postCoverWidth => coverWidth;
+
+  @override
+  int? get postCoverHeight => coverHeight;
 }

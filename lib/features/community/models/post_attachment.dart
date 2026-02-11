@@ -111,6 +111,12 @@ class PostAttachment {
   /// 是否上传失败（用于编辑器显示重试按钮）
   final bool hasUploadError;
 
+  /// 是否使用绝对路径（公共帖子使用）
+  final bool isAbsolutePath;
+
+  /// 绝对路径前缀（公共帖子使用，如 /home/wxbnas/runtime）
+  final String? absolutePathPrefix;
+
   const PostAttachment({
     required this.path,
     required this.fileName,
@@ -128,6 +134,8 @@ class PostAttachment {
     this.overrideMediaType,
     this.isUploading = false,
     this.hasUploadError = false,
+    this.isAbsolutePath = false,
+    this.absolutePathPrefix,
   });
 
   factory PostAttachment.fromJson(Map<String, dynamic> json) {
@@ -246,8 +254,21 @@ class PostAttachment {
   ///
   /// 优先使用 fileUuidName（后端存储的实际文件名），
   /// 如果没有则回退到 fileName
+  /// 公共帖子使用绝对路径：path/fileName（不加前导 /）
   String get fullPath {
     final name = fileUuidName ?? fileName;
+
+    // 公共帖子使用绝对路径（不加前导 /）
+    if (isAbsolutePath) {
+      // 移除 path 开头的 / （如果有）
+      final cleanPath = path.startsWith('/') ? path.substring(1) : path;
+      if (cleanPath.endsWith('/')) {
+        return '$cleanPath$name';
+      }
+      return '$cleanPath/$name';
+    }
+
+    // 本地帖子使用相对路径
     if (path.endsWith('/')) {
       return '$path$name';
     }
@@ -271,6 +292,8 @@ class PostAttachment {
     MediaType? overrideMediaType,
     bool? isUploading,
     bool? hasUploadError,
+    bool? isAbsolutePath,
+    String? absolutePathPrefix,
   }) {
     return PostAttachment(
       path: path ?? this.path,
@@ -289,6 +312,8 @@ class PostAttachment {
       overrideMediaType: overrideMediaType ?? this.overrideMediaType,
       isUploading: isUploading ?? this.isUploading,
       hasUploadError: hasUploadError ?? this.hasUploadError,
+      isAbsolutePath: isAbsolutePath ?? this.isAbsolutePath,
+      absolutePathPrefix: absolutePathPrefix ?? this.absolutePathPrefix,
     );
   }
 
@@ -311,7 +336,9 @@ class PostAttachment {
         other.thumbnailData == thumbnailData &&
         other.overrideMediaType == overrideMediaType &&
         other.isUploading == isUploading &&
-        other.hasUploadError == hasUploadError;
+        other.hasUploadError == hasUploadError &&
+        other.isAbsolutePath == isAbsolutePath &&
+        other.absolutePathPrefix == absolutePathPrefix;
   }
 
   @override
@@ -332,6 +359,8 @@ class PostAttachment {
     overrideMediaType,
     isUploading,
     hasUploadError,
+    isAbsolutePath,
+    absolutePathPrefix,
   );
 
   @override

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/legacy.dart';
 import '../../../core/providers/connection_provider.dart';
 import '../data/repositories/community_repository.dart';
 import '../models/post.dart';
+import '../models/public_post.dart';
 import 'community_state.dart';
 
 /// 每页加载数量
@@ -46,7 +47,7 @@ class CommunityNotifier extends Notifier<CommunityState> {
   /// [region] 区域筛选
   /// 满足需求 3.1
   ///
-  /// 注意：由于公共帖子架构尚未设计，暂时获取当前用户自己的帖子
+  /// 使用公共帖子接口获取 P2P 网络广播的帖子
   Future<void> loadPosts({String? sort, String? region}) async {
     // 如果正在加载，跳过
     if (state.isLoading) return;
@@ -59,12 +60,14 @@ class CommunityNotifier extends Notifier<CommunityState> {
     );
 
     try {
-      // 社区页面显示所有帖子（不传 postUsername）显示所有用户的帖子(当前nas里的所有用户)
-      final response = await _repository.getPosts(count: _pageSize, from: 1);
-      debugPrint("getPosts  response: ${response.posts}");
+      // 使用公共帖子接口获取 P2P 网络广播的帖子
+      final response = await _repository.getPublicPosts(page: 1);
+      debugPrint("getPublicPosts response: ${response.posts}");
       if (response.success) {
+        // 批量获取每个帖子的附件和评论数
+        final postsWithExtras = await _loadPostExtras(response.posts);
         state = state.copyWith(
-          items: response.posts,
+          items: postsWithExtras,
           isLoading: false,
           hasMore: response.posts.length >= _pageSize,
           currentPage: 1,
@@ -101,14 +104,13 @@ class CommunityNotifier extends Notifier<CommunityState> {
 
     try {
       final nextPage = state.currentPage + 1;
-      // 社区页面显示所有帖子（不传 postUsername）
-      final response = await _repository.getPosts(
-        count: _pageSize,
-        from: nextPage,
-      );
+      // 使用公共帖子接口加载更多
+      final response = await _repository.getPublicPosts(page: nextPage);
 
       if (response.success) {
-        final newItems = [...state.items, ...response.posts];
+        // 批量获取新帖子的附件和评论数
+        final postsWithExtras = await _loadPostExtras(response.posts);
+        final newItems = [...state.items, ...postsWithExtras];
         state = state.copyWith(
           items: newItems,
           isLoadingMore: false,
@@ -128,6 +130,43 @@ class CommunityNotifier extends Notifier<CommunityState> {
     }
   }
 
+  /// 批量获取公共帖子的附件和评论数
+  ///
+  /// 并发请求每个帖子的附件和评论，更新到 PublicPost 对象中
+  Future<List<PublicPost>> _loadPostExtras(List<PublicPost> posts) async {
+    if (posts.isEmpty) return posts;
+
+    try {
+      // 并发获取所有帖子的附件和评论
+      final futures = posts.map((post) async {
+        try {
+          final results = await Future.wait([
+            _repository.getPublicPostAttachments(postId: post.id),
+            _repository.getPublicPostComments(postId: post.id),
+          ]);
+
+          final attResponse = results[0] as PublicPostAttachmentListResponse;
+          final commentResponse = results[1] as PublicPostCommentListResponse;
+
+          return post.copyWith(
+            attachments: attResponse.success
+                ? attResponse.attachments
+                : const [],
+            commentCount: commentResponse.success ? commentResponse.total : 0,
+          );
+        } catch (e) {
+          debugPrint('[CommunityNotifier] 获取帖子 ${post.id} 附件/评论失败: $e');
+          return post;
+        }
+      });
+
+      return Future.wait(futures);
+    } catch (e) {
+      debugPrint('[CommunityNotifier] _loadPostExtras 异常: $e');
+      return posts;
+    }
+  }
+
   /// 切换帖子点赞状态
   ///
   /// [postId] 帖子ID
@@ -139,14 +178,29 @@ class CommunityNotifier extends Notifier<CommunityState> {
     // 查找帖子并更新点赞数
     for (int i = 0; i < items.length; i++) {
       final item = items[i];
-      if (item is Post && item.id == postId) {
+      String? itemId;
+      if (item is Post) {
+        itemId = item.id;
+      } else if (item is PublicPost) {
+        itemId = item.id;
+      }
+
+      if (itemId == postId) {
         final isLiked = likedIds.contains(postId);
         if (isLiked) {
           likedIds.remove(postId);
-          items[i] = item.copyWith(likes: item.likes - 1);
+          if (item is Post) {
+            items[i] = item.copyWith(likes: item.likes - 1);
+          } else if (item is PublicPost) {
+            items[i] = item.copyWith(likes: item.likes - 1);
+          }
         } else {
           likedIds.add(postId);
-          items[i] = item.copyWith(likes: item.likes + 1);
+          if (item is Post) {
+            items[i] = item.copyWith(likes: item.likes + 1);
+          } else if (item is PublicPost) {
+            items[i] = item.copyWith(likes: item.likes + 1);
+          }
         }
         break;
       }
@@ -187,6 +241,9 @@ class CommunityNotifier extends Notifier<CommunityState> {
   void removePost(String postId) {
     final newItems = state.items.where((item) {
       if (item is Post) {
+        return item.id != postId;
+      }
+      if (item is PublicPost) {
         return item.id != postId;
       }
       return true;

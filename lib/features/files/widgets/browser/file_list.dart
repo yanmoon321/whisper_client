@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:whisper_client/features/files/widgets/common/file_cached_image.dart';
+import '../common/frosted_folder_icon.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/file_node.dart';
 import '../../utils/file_format_utils.dart';
@@ -138,11 +138,8 @@ class FileList extends StatelessWidget {
   /// 构建文件/文件夹图标
   Widget _buildIcon(FileNode item) {
     if (item.isDirectory) {
-      return SvgPicture.asset(
-        'assets/icons/folder_icon.svg',
-        width: 70.w,
-        height: 70.h,
-      );
+      final size = 70.r;
+      return AppFolderIcon(size: size);
     }
 
     if (item.type == FileType.image) {
@@ -166,9 +163,7 @@ class FileList extends StatelessWidget {
     return SizedBox(
       width: 72.w,
       height: 60.h,
-      child: Center(
-        child: _buildDefaultFileIcon(item),
-      ),
+      child: Center(child: _buildDefaultFileIcon(item)),
     );
   }
 

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/theme/app_colors.dart';
+import '../widgets/common/frosted_folder_icon.dart';
 import '../models/file_node.dart';
 import '../utils/file_format_utils.dart';
 import '../providers/recycle_bin_provider.dart';
@@ -543,11 +543,7 @@ class _RecycleBinPageState extends ConsumerState<RecycleBinPage> {
       height: 70.h,
       child: Center(
         child: item.isDirectory
-            ? SvgPicture.asset(
-                'assets/icons/folder_icon.svg',
-                width: 70.w,
-                height: 70.h,
-              )
+            ? AppFolderIcon(size: 70.r)
             : Builder(
                 builder: (context) {
                   final (iconData, iconColor) = FileFormatUtils.getFileIcon(

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/theme/app_colors.dart';
 import '../models/models.dart';
+import '../../files/widgets/common/frosted_folder_icon.dart';
+import '../../files/utils/file_format_utils.dart';
 
 /// 本地文件列表组件
 class LocalFileList extends StatelessWidget {
@@ -145,8 +146,8 @@ class _LocalFileListItem extends StatelessWidget {
               Icon(Icons.chevron_right, size: 40.r, color: hintColor)
             else
               Container(
-                width: 40.r,
-                height: 40.r,
+                width: 48.r,
+                height: 48.r,
                 decoration: BoxDecoration(
                   color: isSelected ? primaryBlue : Colors.transparent,
                   shape: BoxShape.circle,
@@ -154,7 +155,7 @@ class _LocalFileListItem extends StatelessWidget {
                     color: isSelected
                         ? primaryBlue
                         : (isDisabled ? Colors.grey[300]! : hintColor),
-                    width: 1.5,
+                    width: 1,
                   ),
                 ),
                 child: isSelected && selectionNumber != null
@@ -162,7 +163,7 @@ class _LocalFileListItem extends StatelessWidget {
                         child: Text(
                           '$selectionNumber',
                           style: TextStyle(
-                            fontSize: 20.sp,
+                            fontSize: 24.sp,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
                           ),
@@ -188,13 +189,7 @@ class _LocalFileListItem extends StatelessWidget {
           color: iconBg,
           borderRadius: BorderRadius.circular(8.r),
         ),
-        child: Center(
-          child: SvgPicture.asset(
-            'assets/icons/folder_icon.svg',
-            width: 48.r,
-            height: 48.r,
-          ),
-        ),
+        child: Center(child: AppFolderIcon(size: 48.r)),
       );
     }
 
@@ -242,7 +237,7 @@ class _LocalFileListItem extends StatelessWidget {
 
     // 文件显示大小
     if (!file.isDirectory && file.size > 0) {
-      parts.add(_formatSize(file.size));
+      parts.add(FileFormatUtils.formatBytes(file.size));
     }
 
     // 显示修改时间
@@ -256,15 +251,6 @@ class _LocalFileListItem extends StatelessWidget {
     }
 
     return parts.isNotEmpty ? parts.join('   ') : '';
-  }
-
-  String _formatSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(1)} GB';
   }
 
   //日期格式

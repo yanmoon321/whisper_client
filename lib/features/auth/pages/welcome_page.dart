@@ -1,84 +1,218 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/providers/connection_provider.dart';
 
-class WelcomePage extends StatefulWidget {
+/// 启动欢迎页：蓝色全屏 → 镜头拉远 → 露出白底 + 吉祥物 + 文字 → 直接跳转登录页
+class WelcomePage extends ConsumerStatefulWidget {
   const WelcomePage({super.key});
 
   @override
-  State<WelcomePage> createState() => _WelcomePageState();
+  ConsumerState<WelcomePage> createState() => _WelcomePageState();
 }
 
-class _WelcomePageState extends State<WelcomePage> {
-  // 1. 抽离常量
-  // static const Duration _splashDuration = Duration(seconds: 2);
+class _WelcomePageState extends ConsumerState<WelcomePage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _scaleAnim;
+  late final Animation<double> _contentOpacityAnim;
+  bool _hasNavigated = false;
 
   @override
   void initState() {
     super.initState();
-    // 移除手动跳转，完全由 Router 的 redirect 接管
-    // 动画播放完毕后，Router 会根据 AuthNotifier 的状态自动跳转
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+
+    // 吉祥物缩放：从 50x 缩小到 1x（模拟镜头拉远）
+    _scaleAnim = Tween<double>(begin: 50.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.7, curve: Curves.easeOutCubic),
+      ),
+    );
+
+    // 文字和底部装饰：20%~100% 淡入
+    _contentOpacityAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.2, 1.0, curve: Curves.easeIn),
+      ),
+    );
+
+    // 动画结束后尝试导航
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _tryNavigate();
+      }
+    });
+
+    _controller.forward();
+  }
+
+  /// 动画播完 + auth 初始化完成后导航
+  void _tryNavigate() {
+    if (_hasNavigated || !mounted) return;
+    if (!_controller.isCompleted) return;
+
+    final authState = ref.read(authProvider);
+    final connectionState = ref.read(connectionProvider);
+    if (!authState.isInitialized) return;
+    if (!connectionState.isInitialized) return;
+
+    _hasNavigated = true;
+    if (authState.status == AuthStatus.authenticated) {
+      context.go('/main');
+    } else {
+      context.go('/login');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // 3. 在build方法顶部只获取一次屏幕尺寸
-    final Size screenSize = MediaQuery.of(context).size;
-    final double screenWidth = screenSize.width;
-    final double screenHeight = screenSize.height;
-    double statusBarHeight = MediaQuery.of(context).viewPadding.top; //状态栏高度
+    // 监听 auth 初始化完成，如果动画已播完则立即导航
+    ref.listen<AuthState>(authProvider, (_, next) {
+      if (next.isInitialized) _tryNavigate();
+    });
+    ref.listen(connectionProvider, (_, next) {
+      if (next.isInitialized) _tryNavigate();
+    });
 
-    return Stack(
-      // fit: StackFit.expand, // 确保 Stack 自身填满整个屏幕
-      children: [
-        Container(color: Colors.white),
+    final size = MediaQuery.of(context).size;
 
-        // 顶部的背景图
-        Positioned(
-          top: statusBarHeight,
-          left: 0,
-          right: 0, // 使用 left 和 right 同时为 0 来拉伸
-          child: Image.asset(
-            'assets/images/welcome/Group1285.png',
-            fit: BoxFit.cover,
-          ),
-        ),
-
-        // 底部的SVG图
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: SvgPicture.asset(
-            'assets/images/welcome/group_1868.svg',
-            width: screenWidth, // 明确宽度；高度按比例自动计算
-          ),
-        ),
-
-        Scaffold(
-          backgroundColor:
-              Colors.transparent, // 关键：把 Scaffold 的背景设为透明，才能看到下面的背景
-          body: Padding(
-            // 使用 Padding 来手动控制内容与屏幕边缘的距离
-            padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.1),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        body: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            return Stack(
+              fit: StackFit.expand,
               children: [
-                SizedBox(height: screenHeight * 0.2), // 使用 SizedBox 来控制垂直位置
-                const Text(
-                  'Whisper',
-                  style: TextStyle(fontSize: 60, fontWeight: FontWeight.bold),
+                // 第一层：渐变底色（白色 → #F5F5F7）
+                Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.white, Color(0xFFF5F5F7)],
+                      stops: [0.0, 0.85],
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                const Text(
-                  '守护你的数据安全',
-                  style: TextStyle(fontSize: 20, color: Colors.black54),
+
+                // 第二层：顶部背景装饰（随文字一起淡入）
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Opacity(
+                    opacity: _contentOpacityAnim.value,
+                    child: Image.asset(
+                      'assets/images/welcome/Group1285.png',
+                      width: size.width,
+                      fit: BoxFit.fitWidth,
+                    ),
+                  ),
+                ),
+
+                // 第三层：Logo 横排（淡入，位置调整到上方）
+                Positioned(
+                  top: size.height * 0.18,
+                  left: 0,
+                  right: 0,
+                  child: Opacity(
+                    opacity: _contentOpacityAnim.value,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // imageLogo 在左，不要太大
+                        Image.asset(
+                          'assets/images/login/imageLogo.png',
+                          height: 40,
+                          fit: BoxFit.contain,
+                        ),
+                        const SizedBox(width: 10),
+                        // fontLogo 在右
+                        Image.asset(
+                          'assets/images/login/fontLogo.png',
+                          height: 28,
+                          fit: BoxFit.contain,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // 第四层：底部圆弧装饰（淡入）
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: Opacity(
+                    opacity: _contentOpacityAnim.value,
+                    child: Image.asset(
+                      'assets/images/welcome/welcomeArc.png',
+                      width: size.width,
+                      fit: BoxFit.fitWidth,
+                    ),
+                  ),
+                ),
+
+                // 第五层：脚底阴影（动画结束时淡入）
+                Positioned(
+                  bottom: size.height * 0.11,
+                  right: 70,
+                  child: Opacity(
+                    opacity: (_controller.value < 0.8)
+                        ? 0.0
+                        : ((_controller.value - 0.8) / 0.2).clamp(0.0, 1.0),
+                    child: Image.asset(
+                      'assets/images/welcome/welcomeShadow.png',
+                      width: size.width * 0.55,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+
+                // 第六层：吉祥物（缩放动画）
+                Positioned(
+                  bottom: size.height * 0.19,
+                  right: 20,
+                  child: Transform.scale(
+                    scale: _scaleAnim.value,
+                    alignment: Alignment.bottomCenter,
+                    child: Image.asset(
+                      'assets/images/welcome/welcomeLogo.png',
+                      width: size.width * 0.6,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
                 ),
               ],
-            ),
-          ),
+            );
+          },
         ),
-        // 背景和文字部分
-      ],
+      ),
     );
   }
 }

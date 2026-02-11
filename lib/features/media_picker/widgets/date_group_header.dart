@@ -58,8 +58,8 @@ class DateGroupHeader extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
                 child: Container(
-                  width: 28.r,
-                  height: 28.r,
+                  width: 44.r,
+                  height: 44.r,
                   decoration: BoxDecoration(
                     color: isAllSelected ? primaryBlue : cardBg,
                     shape: BoxShape.circle,
@@ -69,7 +69,7 @@ class DateGroupHeader extends StatelessWidget {
                     ),
                   ),
                   child: isAllSelected
-                      ? Icon(Icons.check, size: 18.r, color: cardBg)
+                      ? Icon(Icons.check, size: 28.r, color: cardBg)
                       : null,
                 ),
               ),

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,86 +141,206 @@ class _FloatingBottomBar extends StatelessWidget {
     required this.onPublish,
   });
 
+  /// 计算指示器的水平位置
+  double _getIndicatorLeft(int index, double barWidth, double indicatorWidth) {
+    // 内边距（与 tabbar padding 保持一致）
+    final horizontalPadding = 42.w;
+    // 可用宽度（去掉左右内边距）
+    final availableWidth = barWidth - horizontalPadding * 2;
+    // 图标宽度
+    final iconWidth = 90.h;
+    // 发布按钮宽度
+    final publishWidth = 180.w;
+
+    // 计算各元素之间的间距
+    // 总宽度 = 4个图标 + 1个发布按钮 + 间距
+    // spaceBetween 布局：间距 = (可用宽度 - 元素总宽度) / (元素数 - 1)
+    final totalItemsWidth = iconWidth * 4 + publishWidth;
+    final spacing = (availableWidth - totalItemsWidth) / 4;
+
+    // 映射 index 到实际位置（跳过中间的发布按钮）
+    // index 0 -> 位置 0
+    // index 1 -> 位置 1
+    // index 2 -> 位置 3（跳过位置 2 的发布按钮）
+    // index 3 -> 位置 4
+    final actualPosition = index < 2 ? index : index + 1;
+
+    // 计算图标中心的 x 坐标
+    double iconCenterX = horizontalPadding;
+    for (int i = 0; i < actualPosition; i++) {
+      if (i == 2) {
+        // 发布按钮
+        iconCenterX += publishWidth + spacing;
+      } else {
+        iconCenterX += iconWidth + spacing;
+      }
+    }
+    // 加上当前图标的一半宽度
+    iconCenterX += iconWidth / 2;
+
+    // 指示器居中于图标下方
+    return iconCenterX - indicatorWidth / 2;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final AppColors? appColors = AppColors.of(context);
-    final Color barColor = appColors?.surfaceBackground ?? Colors.white;
-    final Color selectedIconColor =
-        appColors?.primaryBlue ?? const Color(0xFF317EF9);
-    final Color unselectedIconColor =
-        appColors?.explainTextColor ?? const Color(0xFFD0D5DD);
+    // 毛玻璃背景色：#B1BECF 30% 透明度
+    const Color barColor = Color(0x4DB1BECF);
+    // 指示器颜色
+    const Color indicatorColor = Color(0xFF317EF9);
+    // 指示器尺寸
+    final indicatorWidth = 100.w;
+    final indicatorHeight = 14.h;
+    // tabbar 高度
+    final barHeight = 110.h;
 
-    return Container(
-      height: 110.h,
-      decoration: BoxDecoration(
-        color: barColor,
-        borderRadius: BorderRadius.circular(64),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0x40000000),
-            blurRadius: 16,
-            offset: const Offset(0, 8),
-            spreadRadius: -4,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final barWidth = constraints.maxWidth;
+
+        // 外层 Stack，让指示器可以超出 tabbar 范围
+        return SizedBox(
+          height: barHeight + indicatorHeight / 2, // 预留指示器露出的空间
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 底部滑动指示器胶囊（放在 tabbar 下层）
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOutCubic,
+                bottom: 0,
+                left: _getIndicatorLeft(currentIndex, barWidth, indicatorWidth),
+                child: Container(
+                  width: indicatorWidth,
+                  height: indicatorHeight,
+                  decoration: BoxDecoration(
+                    color: indicatorColor,
+                    borderRadius: BorderRadius.circular(indicatorHeight / 2),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x60317EF9),
+                        blurRadius: 12,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Tabbar 主体（放在指示器上层）
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(barHeight / 2),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                    child: Container(
+                      height: barHeight,
+                      decoration: BoxDecoration(
+                        color: barColor,
+                        borderRadius: BorderRadius.circular(barHeight / 2),
+                        border: Border.all(
+                          color: const Color.fromARGB(222, 255, 255, 255),
+                          width: 1,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x15000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
+                            spreadRadius: -2,
+                          ),
+                        ],
+                      ),
+                      child: Stack(
+                        children: [
+                          // 内阴影效果层 - 使用 CustomPainter 绘制跟随边缘的内阴影
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _InnerShadowPainter(
+                                borderRadius: barHeight / 2,
+                                shadowColor: Colors.white,
+                                shadowBlur: 2,
+                              ),
+                            ),
+                          ),
+                          // 图标行
+                          Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 42.w,
+                              vertical: 12.h,
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _TabIcon(
+                                  assetName: 'assets/icons/tabbar_home.svg',
+                                  selectedAssetName:
+                                      'assets/icons/tabbar_home_selected.svg',
+                                  selected: currentIndex == 0,
+                                  onTap: () => onTapIndex(0),
+                                ),
+                                _TabIcon(
+                                  assetName: 'assets/icons/tabbar_message.svg',
+                                  selectedAssetName:
+                                      'assets/icons/tabbar_message_selected.svg',
+                                  selected: currentIndex == 1,
+                                  onTap: () => onTapIndex(1),
+                                ),
+                                _PublishButton(onTap: onPublish),
+                                _TabIcon(
+                                  assetName: 'assets/icons/tabbar_file.svg',
+                                  selectedAssetName:
+                                      'assets/icons/tabbar_file_selected.svg',
+                                  selected: currentIndex == 2,
+                                  onTap: () => onTapIndex(2),
+                                ),
+                                _TabIcon(
+                                  assetName:
+                                      'assets/icons/tabbar_usercenter.svg',
+                                  selectedAssetName:
+                                      'assets/icons/tabbar_usercenter_selected.svg',
+                                  selected: currentIndex == 3,
+                                  onTap: () => onTapIndex(3),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-      padding: EdgeInsets.symmetric(horizontal: 31.w, vertical: 12.h),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // 社区探索
-          _TabIcon(
-            assetName: 'assets/icons/community_icon.svg',
-            selected: currentIndex == 0,
-            selectedColor: selectedIconColor,
-            unselectedColor: unselectedIconColor,
-            onTap: () => onTapIndex(0),
-          ),
-          _TabIcon(
-            assetName: 'assets/icons/message_icon.svg',
-            selected: currentIndex == 1,
-            selectedColor: selectedIconColor,
-            unselectedColor: unselectedIconColor,
-            onTap: () => onTapIndex(1),
-          ),
-          _PublishButton(onTap: onPublish),
-          _TabIcon(
-            assetName: 'assets/icons/file_icon.svg',
-            selected: currentIndex == 2,
-            selectedColor: selectedIconColor,
-            unselectedColor: unselectedIconColor,
-            onTap: () => onTapIndex(2),
-          ),
-          _TabIcon(
-            assetName: 'assets/icons/my_icon.svg',
-            selected: currentIndex == 3,
-            selectedColor: selectedIconColor,
-            unselectedColor: unselectedIconColor,
-            onTap: () => onTapIndex(3),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
 class _TabIcon extends StatelessWidget {
   final String assetName;
+  final String? selectedAssetName;
   final bool selected;
-  final Color selectedColor;
-  final Color unselectedColor;
   final VoidCallback onTap;
 
   const _TabIcon({
     required this.assetName,
+    this.selectedAssetName,
     required this.selected,
-    required this.selectedColor,
-    required this.unselectedColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    // 如果有选中版本图标，根据状态切换；否则只用普通图标
+    final iconPath = selected && selectedAssetName != null
+        ? selectedAssetName!
+        : assetName;
+
     return InkWell(
       borderRadius: BorderRadius.circular(64),
       onTap: onTap,
@@ -226,15 +348,7 @@ class _TabIcon extends StatelessWidget {
         height: 90.h,
         width: 90.h,
         child: Center(
-          child: SvgPicture.asset(
-            assetName,
-            height: 56.h,
-            width: 56.w,
-            colorFilter: ColorFilter.mode(
-              selected ? selectedColor : unselectedColor,
-              BlendMode.srcIn,
-            ),
-          ),
+          child: SvgPicture.asset(iconPath, height: 56.h, width: 56.w),
         ),
       ),
     );
@@ -321,5 +435,76 @@ class DeviceManagementPage extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 内阴影绘制器 - 只在左侧、底部、右侧绘制内阴影，从下往上渐变淡出
+class _InnerShadowPainter extends CustomPainter {
+  final double borderRadius;
+  final Color shadowColor;
+  final double shadowBlur;
+
+  _InnerShadowPainter({
+    required this.borderRadius,
+    required this.shadowColor,
+    required this.shadowBlur,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(borderRadius));
+
+    // 裁剪到圆角矩形内部
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // 绘制单一的底部+左下+右下弧形路径的描边，避免重叠
+    final path = Path();
+
+    // 从左侧中点开始，画到左下角圆弧，再到右下角圆弧，再到右侧中点
+    final halfHeight = size.height / 2;
+
+    // 左侧中点
+    path.moveTo(0, halfHeight);
+    // 左侧直线到左下角圆弧起点
+    path.lineTo(0, size.height - borderRadius);
+    // 左下角圆弧
+    path.arcToPoint(
+      Offset(borderRadius, size.height),
+      radius: Radius.circular(borderRadius),
+      clockwise: false,
+    );
+    // 底部直线
+    path.lineTo(size.width - borderRadius, size.height);
+    // 右下角圆弧
+    path.arcToPoint(
+      Offset(size.width, size.height - borderRadius),
+      radius: Radius.circular(borderRadius),
+      clockwise: false,
+    );
+    // 右侧直线到中点
+    path.lineTo(size.width, halfHeight);
+
+    // 简单的两色渐变 + 更大的模糊，让过渡更自然
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = shadowBlur * 1
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: [shadowColor.withOpacity(0.8), shadowColor.withOpacity(0)],
+      ).createShader(rect)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, shadowBlur * 1);
+
+    canvas.drawPath(path, strokePaint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _InnerShadowPainter oldDelegate) {
+    return oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.shadowColor != shadowColor ||
+        oldDelegate.shadowBlur != shadowBlur;
   }
 }

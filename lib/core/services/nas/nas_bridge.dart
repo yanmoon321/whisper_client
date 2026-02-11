@@ -306,15 +306,16 @@ class NasBridge {
   static const _storage = FlutterSecureStorage();
   static const _kPrivateKeyKey = 'nas_libp2p_private_key';
 
-  static final String _defaultNasHttpHost =
-      '192.168.0.120:18080'; // 默认 NAS HTTP 地址
+  static const String _defaultNasHttpHost = '';
   static String get defaultNasHttpHost => _defaultNasHttpHost;
 
-  static String _currentNasHttpHost = '192.168.0.120:18080'; // 当前 NAS HTTP 地址
+  static String _currentNasHttpHost = '';
   static String get currentNasHttpHost => _currentNasHttpHost;
+  static String get relayNasHttpHost => _currentNasHttpHost.trim().isNotEmpty
+      ? _currentNasHttpHost
+      : '127.0.0.1:18080';
 
-  static const String _defaultNasPeerID =
-      'QmdRtvLUo8FvhwX5mCgzu6e4qXM7cx6uL5Y8vmJpsYq4CE'; // 默认 NAS 设备的 PeerID
+  static const String _defaultNasPeerID = '';
   static String get defaultNasPeerId => _defaultNasPeerID;
 
   static String? _lastTargetNasPeerId; // 记录上次连接的 NAS PeerID，用于幂等性检查
@@ -570,9 +571,7 @@ class NasBridge {
   }
 
   static void setCurrentNasHttpHost(String host) {
-    _currentNasHttpHost = host.trim().isEmpty
-        ? _defaultNasHttpHost
-        : host.trim();
+    _currentNasHttpHost = host.trim();
   }
 
   /// 检查是否已连接到目标 NAS 节点 (P2P 连接状态)

@@ -1,40 +1,30 @@
 // LAN 连接策略
 //
-// 局域网直连策略，优先尝试缓存 IP，支持 mDNS 发现
+// 局域网直连策略，优先尝试缓存 IP
 
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:nsd/nsd.dart' as nsd_service;
 import '../../services/nas/nas_api.dart';
 import 'connection_strategy.dart';
 import 'network_context.dart';
 import 'path_metrics.dart';
 
 /// LAN 连接策略
-/// 通过缓存 IP 或 mDNS 发现连接到 NAS
+/// 通过缓存 IP 连接到 NAS
 class LanStrategy implements ConnectionStrategy {
   final FlutterSecureStorage _storage;
 
   /// 当前连接的 BaseUrl（用于验证）
-  String? _currentBaseUrl;
+  String? currentBaseUrl;
 
   /// API 客户端（用于 HTTP 验证）
   Api? _api;
 
-  /// mDNS 发现实例
-  nsd_service.Discovery? _discovery;
-
-  /// 发现的服务列表
-  final List<nsd_service.Service> _foundServices = [];
-
   // 存储键名常量
   static const _kNasIpKey = 'nas_last_ip';
   static const _kNasPortKey = 'nas_last_port';
-
-  // mDNS 服务类型
-  static const _serviceType = '_http._tcp';
 
   LanStrategy({FlutterSecureStorage? storage, Api? api})
     : _storage = storage ?? const FlutterSecureStorage(),
@@ -65,18 +55,10 @@ class LanStrategy implements ConnectionStrategy {
     // 1. 尝试缓存的 IP
     final result = await _tryDirectConnection();
     if (result.success) {
-      _currentBaseUrl = result.baseUrl;
+      currentBaseUrl = result.baseUrl;
       return result;
     }
     lastFailure = result;
-
-    // 2. 尝试 mDNS 发现
-    final mdnsResult = await _tryMdnsDiscovery();
-    if (mdnsResult.success) {
-      _currentBaseUrl = mdnsResult.baseUrl;
-      return mdnsResult;
-    }
-    lastFailure = mdnsResult;
 
     // 返回最后一次失败的 reason 和 detail
     return StrategyResult.failure(
@@ -90,14 +72,14 @@ class LanStrategy implements ConnectionStrategy {
   Future<bool> verify() async {
     debugPrint('[LanStrategy] verify() 开始...');
 
-    if (_currentBaseUrl == null) {
-      debugPrint('[LanStrategy] _currentBaseUrl 为空，返回 false');
+    if (currentBaseUrl == null) {
+      debugPrint('[LanStrategy] currentBaseUrl 为空，返回 false');
       return false;
     }
 
     try {
       final sw = Stopwatch()..start();
-      final uri = Uri.parse(_currentBaseUrl!);
+      final uri = Uri.parse(currentBaseUrl!);
 
       // 1. 先做 TCP ping 快速检查
       final tcpOk = await _ping(uri.host, uri.port);
@@ -160,141 +142,8 @@ class LanStrategy implements ConnectionStrategy {
 
   @override
   Future<void> disconnect() async {
-    _currentBaseUrl = null;
-    await _stopMdnsDiscovery();
+    currentBaseUrl = null;
     debugPrint('[LanStrategy] 已断开');
-  }
-
-  /// 停止 mDNS 发现
-  Future<void> _stopMdnsDiscovery() async {
-    if (_discovery != null) {
-      try {
-        await nsd_service.stopDiscovery(_discovery!);
-      } catch (e) {
-        debugPrint('[LanStrategy] 停止 mDNS 发现失败: $e');
-      }
-      _discovery = null;
-    }
-    _foundServices.clear();
-  }
-
-  /// 尝试 mDNS 发现 NAS 设备
-  /// 返回精确的失败原因：
-  /// - lanUnreachable + mdns_timeout: mDNS 发现超时
-  /// - lanUnreachable + mdns_empty: mDNS 结果为空（未发现 NAS 设备）
-  Future<StrategyResult> _tryMdnsDiscovery() async {
-    debugPrint('[LanStrategy] 开始 mDNS 发现...');
-
-    // 先停止之前的发现
-    await _stopMdnsDiscovery();
-    _foundServices.clear();
-
-    try {
-      // 启动 mDNS 发现
-      _discovery = await nsd_service.startDiscovery(_serviceType);
-
-      // 使用 Completer 等待发现结果
-      final completer = Completer<StrategyResult>();
-      Timer? timeoutTimer;
-
-      // 设置超时（1秒，与原始代码一致）
-      timeoutTimer = Timer(const Duration(seconds: 1), () {
-        if (!completer.isCompleted) {
-          debugPrint('[LanStrategy] mDNS 发现超时');
-          // 检查是否发现了服务但未能连接
-          if (_foundServices.isEmpty) {
-            // 没有发现任何服务 - 超时
-            completer.complete(
-              StrategyResult.failure(
-                error: 'mDNS 发现超时',
-                reason: ConnectionFailureReason.lanUnreachable,
-                detail: 'mdns_timeout',
-              ),
-            );
-          } else {
-            // 发现了服务但连接失败 - 视为空结果（无可用 NAS）
-            completer.complete(
-              StrategyResult.failure(
-                error: 'mDNS 发现的设备不可达',
-                reason: ConnectionFailureReason.lanUnreachable,
-                detail: 'mdns_empty',
-              ),
-            );
-          }
-        }
-      });
-
-      // 监听发现的服务
-      _discovery!.addServiceListener((service, status) async {
-        if (status == nsd_service.ServiceStatus.found) {
-          // 只处理名称包含 WXBNAS 的设备
-          if (service.name != null && service.name!.contains('WXBNAS')) {
-            debugPrint('[LanStrategy] 发现 NAS 设备: ${service.name}');
-            _foundServices.add(service);
-
-            // 解析服务获取 IP 和端口
-            final resolvedService = await _resolveService(service);
-            if (resolvedService != null) {
-              final ip = resolvedService.host;
-              final port = resolvedService.port;
-
-              if (ip != null && port != null) {
-                debugPrint('[LanStrategy] 解析到地址: $ip:$port');
-
-                // 验证连接
-                if (await _ping(ip, port)) {
-                  // 保存到缓存
-                  await _storage.write(key: _kNasIpKey, value: ip);
-                  await _storage.write(
-                    key: _kNasPortKey,
-                    value: port.toString(),
-                  );
-
-                  final baseUrl = 'http://$ip:$port';
-                  final hostHeader = '$ip:$port';
-
-                  timeoutTimer?.cancel();
-                  if (!completer.isCompleted) {
-                    completer.complete(
-                      StrategyResult.success(
-                        baseUrl: baseUrl,
-                        hostHeader: hostHeader,
-                      ),
-                    );
-                  }
-                }
-              }
-            }
-          }
-        }
-      });
-
-      return await completer.future;
-    } catch (e) {
-      debugPrint('[LanStrategy] mDNS 发现异常: $e');
-      // mDNS 异常也视为超时/不可达
-      return StrategyResult.failure(
-        error: 'mDNS 发现异常: $e',
-        reason: ConnectionFailureReason.lanUnreachable,
-        detail: 'mdns_timeout',
-      );
-    } finally {
-      // 发现完成后停止
-      await _stopMdnsDiscovery();
-    }
-  }
-
-  /// 解析 mDNS 服务获取详细信息
-  Future<nsd_service.Service?> _resolveService(
-    nsd_service.Service service,
-  ) async {
-    try {
-      final resolved = await nsd_service.resolve(service);
-      return resolved;
-    } catch (e) {
-      debugPrint('[LanStrategy] 解析服务失败: $e');
-      return null;
-    }
   }
 
   /// 尝试直连缓存的 IP
@@ -355,7 +204,7 @@ class LanStrategy implements ConnectionStrategy {
 
       final baseUrl = 'http://$ip:$port';
       final hostHeader = '$ip:$port';
-      _currentBaseUrl = baseUrl;
+      currentBaseUrl = baseUrl;
 
       debugPrint('[LanStrategy] 连接成功并缓存: $baseUrl');
       return StrategyResult.success(baseUrl: baseUrl, hostHeader: hostHeader);
@@ -390,12 +239,6 @@ class LanStrategy implements ConnectionStrategy {
   Future<void> updateCache(String ip, int port) async {
     await _storage.write(key: _kNasIpKey, value: ip);
     await _storage.write(key: _kNasPortKey, value: port.toString());
-    _currentBaseUrl = 'http://$ip:$port';
+    currentBaseUrl = 'http://$ip:$port';
   }
-
-  /// 获取当前 BaseUrl
-  String? get currentBaseUrl => _currentBaseUrl;
-
-  /// 设置当前 BaseUrl（用于恢复状态）
-  set currentBaseUrl(String? url) => _currentBaseUrl = url;
 }

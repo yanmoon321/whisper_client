@@ -13,20 +13,23 @@ class QuickActionsBar extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: const [
         _QuickAction(
-          svgPath: 'assets/icons/recent_access_icon.svg',
+          svgPath: 'assets/quick_application/recent_access.svg',
           label: '最近访问',
         ),
-        _QuickAction(svgPath: 'assets/icons/favorites_icon.svg', label: '收藏'),
         _QuickAction(
-          svgPath: 'assets/icons/cloud_mount_icon.svg',
+          svgPath: 'assets/quick_application/favorites.svg',
+          label: '收藏',
+        ),
+        _QuickAction(
+          svgPath: 'assets/quick_application/cloud_mount.svg',
           label: '网盘挂载',
         ),
         _QuickAction(
-          svgPath: 'assets/icons/shared_files_icon.svg',
+          svgPath: 'assets/quick_application/shared_files.svg',
           label: '共享文件',
         ),
         _QuickAction(
-          svgPath: 'assets/icons/external_storage_icon.svg',
+          svgPath: 'assets/quick_application/external_storage.svg',
           label: '外接存储',
         ),
       ],

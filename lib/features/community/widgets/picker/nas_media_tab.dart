@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../files/data/repositories/file_repository.dart';
 import '../../../files/models/file_node.dart';
 import '../../../files/utils/file_format_utils.dart';
 import '../../../files/widgets/common/file_cached_image.dart';
+import '../../../files/widgets/common/frosted_folder_icon.dart';
 import '../../../files/widgets/detail/file_fullscreen_image_viewer.dart';
 import '../../models/post_attachment.dart';
 import 'picker_config.dart';
@@ -554,11 +554,8 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
     AppColors? appColors,
     bool isDisabled,
   ) {
-    final selectedBgColor =
-        appColors?.selectedBackground ?? const Color(0xFFE3F2FD);
     final normalBgColor = appColors?.cardBackground ?? Colors.white;
     final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
-    final primaryBlue = appColors?.primaryBlue ?? Colors.blue;
 
     final selectionNumber = widget.getGlobalSelectionIndex?.call(
       node.nodeid.toString(),
@@ -581,21 +578,12 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
                   width: double.infinity,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    color: isSelected ? selectedBgColor : normalBgColor,
+                    color: normalBgColor,
                     borderRadius: BorderRadius.circular(16.r),
-                    border: isSelected
-                        ? Border.all(color: primaryBlue, width: 2)
-                        : null,
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: node.isDirectory
-                      ? Center(
-                          child: SvgPicture.asset(
-                            'assets/icons/folder_icon.svg',
-                            width: 130.w,
-                            height: 130.h,
-                          ),
-                        )
+                      ? Center(child: AppFolderIcon(size: 130.r))
                       : isImage
                       // 图片文件显示缩略图
                       ? FileCachedImage(
@@ -704,13 +692,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
               ),
               clipBehavior: Clip.antiAlias,
               child: node.isDirectory
-                  ? Center(
-                      child: SvgPicture.asset(
-                        'assets/icons/folder_icon.svg',
-                        width: 48.r,
-                        height: 48.r,
-                      ),
-                    )
+                  ? Center(child: AppFolderIcon(size: 48.r))
                   : isImage
                   // 图片文件显示缩略图
                   ? FileCachedImage(
@@ -759,8 +741,8 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
               Icon(Icons.chevron_right, size: 40.r, color: hintColor)
             else
               Container(
-                width: 40.r,
-                height: 40.r,
+                width: 44.r,
+                height: 44.r,
                 decoration: BoxDecoration(
                   color: isSelected ? primaryBlue : Colors.transparent,
                   shape: BoxShape.circle,
@@ -768,7 +750,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
                     color: isSelected
                         ? primaryBlue
                         : (isDisabled ? Colors.grey[300]! : hintColor),
-                    width: 1.5,
+                    width: 1,
                   ),
                 ),
                 child: isSelected && selectionNumber != null
@@ -826,8 +808,8 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
     final borderColor = appColors?.hintText ?? const Color(0xFFD9D9D9);
 
     return Container(
-      width: 40.r,
-      height: 40.r,
+      width: 44.r,
+      height: 44.r,
       decoration: BoxDecoration(
         color: isSelected ? primaryBlue : cardBg.withValues(alpha: 0.7),
         shape: BoxShape.circle,
@@ -835,7 +817,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
           color: isSelected
               ? primaryBlue
               : (isDisabled ? Colors.grey[300]! : borderColor),
-          width: 2,
+          width: 1,
         ),
       ),
       child: isSelected && selectionNumber != null
@@ -858,7 +840,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
     final parts = <String>[];
 
     if (!node.isDirectory && node.sizeBytes != null && node.sizeBytes! > 0) {
-      parts.add(_formatFileSize(node.sizeBytes!));
+      parts.add(FileFormatUtils.formatBytes(node.sizeBytes));
     }
 
     if (node.modifiedAt != null) {
@@ -879,15 +861,6 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
     } else {
       return '${date.year}/${date.month}/${date.day} $time';
     }
-  }
-
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 }
 

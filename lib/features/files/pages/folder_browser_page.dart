@@ -550,8 +550,7 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
                   // 空状态：显示快捷操作入口
                   if (pageData.nodes.isEmpty) {
                     return FolderEmptyState(
-                      onUploadPhoto: _openPhotoPicker,
-                      onUploadVideo: _openVideoPicker,
+                      onUploadMedia: _openMediaPicker,
                       onUploadFile: _pickAndUploadFile,
                       onCreateFolder: _openCreateSheet,
                     );
@@ -652,17 +651,12 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
           onTap: _pickAndUploadFile,
         ),
         AddMenuItem(
-          icon: Icons.photo_library_outlined,
-          label: '上传图片',
-          onTap: _openPhotoPicker,
+          icon: Icons.perm_media_outlined,
+          label: '上传媒体',
+          onTap: _openMediaPicker,
         ),
         AddMenuItem(
-          icon: Icons.video_library_outlined,
-          label: '上传视频',
-          onTap: _openVideoPicker,
-        ),
-        AddMenuItem(
-          icon: Icons.create_new_folder_outlined,
+          svgPath: 'assets/icons/create_folder_icon.svg',
           label: '新建文件夹',
           onTap: _openCreateSheet,
         ),
@@ -680,14 +674,8 @@ class _FolderBrowserPageState extends ConsumerState<FolderBrowserPage> {
     };
   }
 
-  /// 打开图片选择器
-  void _openPhotoPicker() {
-    context.push('/photo_picker', extra: _getUploadParams());
-  }
-
-  /// 打开视频选择器
-  void _openVideoPicker() {
-    context.push('/video_picker', extra: _getUploadParams());
+  void _openMediaPicker() {
+    context.push('/media_picker', extra: _getUploadParams());
   }
 
   /// 显示文件/文件夹更多菜单

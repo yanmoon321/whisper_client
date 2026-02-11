@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../models/file_node.dart';
 import '../../utils/file_format_utils.dart';
 import '../common/file_cached_image.dart';
+import '../common/frosted_folder_icon.dart';
 
 /// 文件网格视图
 class FileGrid extends StatelessWidget {
@@ -118,7 +118,10 @@ class _FileGridItem extends StatelessWidget {
                   width: double.infinity,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    color: isSelected ? selectedBgColor : normalBgColor,
+                    // 文件夹不需要背景色（毛玻璃效果自带背景）
+                    color: item.isDirectory
+                        ? (isSelected ? selectedBgColor : Colors.transparent)
+                        : (isSelected ? selectedBgColor : normalBgColor),
                     borderRadius: BorderRadius.circular(32.r),
                   ),
                   child: Center(
@@ -155,11 +158,8 @@ class _FileGridItem extends StatelessWidget {
   }
 
   Widget _buildFolderIcon() {
-    return SvgPicture.asset(
-      'assets/icons/folder_icon.svg',
-      width: 130.w,
-      height: 130.h,
-    );
+    final size = 130.r;
+    return AppFolderIcon(size: size);
   }
 
   Widget _buildFileIcon() {

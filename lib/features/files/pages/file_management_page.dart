@@ -70,7 +70,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
   // 累计滑动距离（用于判断是否触发展开动画）
   double _scrollDelta = 0.0;
   // 展开动画触发的滑动距离阈值
-  static const double _expandScrollThreshold = 100.0;
+  static const double _expandScrollThreshold = 50.0;
 
   void _logStorages(String tag, List<Map<String, dynamic>> storages) {
     debugPrint('[FileManagementPage] $tag: storages.length=${storages.length}');
@@ -170,24 +170,22 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
       _searchController.animateTo(0.0, duration: duration, curve: curve);
       _titleController.animateTo(0.0, duration: duration, curve: curve);
     } else if (_isCollapsed) {
-      // 已折叠状态下，累计下滑距离
+      // 已折叠状态下
       if (isScrollingDown) {
         _scrollDelta += delta.abs(); // 累加下滑距离
-        // 当累计下滑距离超过阈值时，触发展开动画
-        if (_scrollDelta >= _expandScrollThreshold) {
-          _isCollapsed = false;
-          _scrollDelta = 0.0;
-          _quickActionsController.animateTo(
-            1.0,
-            duration: duration,
-            curve: curve,
-          );
-          _searchController.animateTo(1.0, duration: duration, curve: curve);
-          _titleController.animateTo(1.0, duration: duration, curve: curve);
-        }
-      } else {
-        // 上滑时重置累计距离
+      }
+      // 当累计下滑距离超过阈值，或者滚动位置接近顶部时，触发展开动画
+      // 这样可以防止用户多次小幅下滑导致文件列表和工具栏分离
+      if (_scrollDelta >= _expandScrollThreshold || offset <= 20.0) {
+        _isCollapsed = false;
         _scrollDelta = 0.0;
+        _quickActionsController.animateTo(
+          1.0,
+          duration: duration,
+          curve: curve,
+        );
+        _searchController.animateTo(1.0, duration: duration, curve: curve);
+        _titleController.animateTo(1.0, duration: duration, curve: curve);
       }
     }
   }
@@ -479,7 +477,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
                 final collapsedSearchHeight = 72.h; // 增大高度
                 final collapsedSearchLeft = 30.w;
                 // 折叠后搜索框右边距离 actions 按钮的空间（增大间距）
-                final actionsWidth = 180.w;
+                final actionsWidth = 190.w;
 
                 // 展开高度：标题(60) + 间距(20) + 搜索框(96) + 间距(30) + 快捷应用(100) + 底部间距(20)
                 final expandedHeight = 326.h;
@@ -516,7 +514,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
                         // === 搜索框位移动画计算 ===
                         // 展开时搜索框的位置
                         final expandedSearchTop =
-                            statusBarHeight + 12.h + 60.h + 40.h;
+                            statusBarHeight + 12.h + 60.h + 50.h;
                         final expandedSearchLeft = expandedSearchHPadding;
                         final expandedSearchWidth =
                             screenWidth - expandedSearchHPadding * 2;
@@ -685,42 +683,8 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
                                         ),
                                       ),
                                     ),
-                                    // 工具栏
-                                    Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 30.w,
-                                        vertical: 8.h,
-                                      ),
-                                      child: FileControlBar(
-                                        isGridMode: isGridMode,
-                                        onModeChange: (mode) {
-                                          ref
-                                              .read(
-                                                fileBrowserProvider.notifier,
-                                              )
-                                              .setViewMode(mode);
-                                        },
-                                        isSelectionMode: isSelectionMode,
-                                        canSelect: nodes.isNotEmpty,
-                                        onSelectTap: () {
-                                          if (isSelectionMode) {
-                                            _exitSelectionMode();
-                                            return;
-                                          }
-                                          if (nodes.isNotEmpty) {
-                                            _enterSelectionMode(null);
-                                          }
-                                        },
-                                        sortConfig: sortConfig,
-                                        onSortChanged: (config) {
-                                          ref
-                                              .read(
-                                                fileBrowserProvider.notifier,
-                                              )
-                                              .setSortConfig(config);
-                                        },
-                                      ),
-                                    ),
+                                    // 工具栏占位（实际工具栏在外层 Stack，这里只占位保持布局）
+                                    SizedBox(height: 60.h),
                                   ],
                                 ),
                               ),
@@ -785,6 +749,57 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
                       ),
               ),
             ),
+          ),
+          // 工具栏（在外层 Stack，由动画控制器控制位置，确保点击事件正常）
+          AnimatedBuilder(
+            animation: _quickActionsController,
+            builder: (context, child) {
+              // 工具栏位置计算
+              // 展开时：搜索框顶部 + 搜索框高度 + 间距 + 快捷应用高度 + 间距
+              final expandedToolbarTop =
+                  topPadding + 12.h + 60.h + 40.h + 96.h + 30.h + 100.h + 38.h;
+              // 折叠时：状态栏 + AppBar 高度 + 搜索框高度 + 间距
+              final collapsedToolbarTop =
+                  topPadding + (kToolbarHeight - 72.h) / 2 + 72.h + 38.h;
+              // 使用动画值插值
+              final toolbarTop =
+                  collapsedToolbarTop +
+                  (expandedToolbarTop - collapsedToolbarTop) *
+                      _quickActionsController.value;
+
+              return Positioned(
+                top: toolbarTop,
+                left: 0,
+                right: 0,
+                child: Container(
+                  color: appColors?.scaffoldBackground,
+                  padding: EdgeInsets.symmetric(horizontal: 30.w),
+                  child: FileControlBar(
+                    isGridMode: isGridMode,
+                    onModeChange: (mode) {
+                      ref.read(fileBrowserProvider.notifier).setViewMode(mode);
+                    },
+                    isSelectionMode: isSelectionMode,
+                    canSelect: nodes.isNotEmpty,
+                    onSelectTap: () {
+                      if (isSelectionMode) {
+                        _exitSelectionMode();
+                        return;
+                      }
+                      if (nodes.isNotEmpty) {
+                        _enterSelectionMode(null);
+                      }
+                    },
+                    sortConfig: sortConfig,
+                    onSortChanged: (config) {
+                      ref
+                          .read(fileBrowserProvider.notifier)
+                          .setSortConfig(config);
+                    },
+                  ),
+                ),
+              );
+            },
           ),
           SelectionTopBar(
             isSelectionMode: isSelectionMode,
@@ -911,7 +926,7 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
     final items = isRootPath
         ? [
             AddMenuItem(
-              icon: Icons.create_new_folder_outlined,
+              svgPath: 'assets/icons/create_folder_icon.svg',
               label: '新建文件夹',
               onTap: _openCreateSheet,
             ),
@@ -923,17 +938,12 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
               onTap: _pickAndUploadFile,
             ),
             AddMenuItem(
-              icon: Icons.photo_library_outlined,
-              label: '上传图片',
-              onTap: _openPhotoPicker,
+              icon: Icons.perm_media_outlined,
+              label: '上传媒体',
+              onTap: _openMediaPicker,
             ),
             AddMenuItem(
-              icon: Icons.video_library_outlined,
-              label: '上传视频',
-              onTap: _openVideoPicker,
-            ),
-            AddMenuItem(
-              icon: Icons.create_new_folder_outlined,
+              svgPath: 'assets/icons/create_folder_icon.svg',
               label: '新建文件夹',
               onTap: _openCreateSheet,
             ),
@@ -969,18 +979,10 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
     };
   }
 
-  /// 打开图片选择器
-  void _openPhotoPicker() {
+  void _openMediaPicker() {
     final params = _getUploadParams();
     if (params == null) return;
-    context.push('/photo_picker', extra: params);
-  }
-
-  /// 打开视频选择器
-  void _openVideoPicker() {
-    final params = _getUploadParams();
-    if (params == null) return;
-    context.push('/video_picker', extra: params);
+    context.push('/media_picker', extra: params);
   }
 
   Future<void> _openCreateSheet() async {
@@ -1175,21 +1177,21 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
     return SizedBox(
-      height: 600.h,
+      height: 500.h,
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             SvgPicture.asset(
               'assets/icons/empty_file_icon.svg',
-              width: 140.w,
-              height: 140.h,
+              width: 180.w,
+              height: 180.h,
             ),
-            SizedBox(height: 12.h),
+            SizedBox(height: 16.h),
             Text(
               '暂无数据',
               style: TextStyle(
-                fontSize: 26.sp,
+                fontSize: 32.sp,
                 color: appColors?.explainTextColor,
               ),
             ),

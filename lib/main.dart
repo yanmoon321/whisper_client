@@ -15,6 +15,7 @@ import 'core/services/image/store/store_provider.dart';
 import 'core/services/image/store/file_store_provider.dart';
 import 'core/services/storage/storage_provider.dart';
 import 'core/services/storage/migration_helper.dart';
+import 'features/backup/providers/backup_coordinator.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -106,6 +107,24 @@ class AppLifecycleObserver extends WidgetsBindingObserver {
   ConnectionNotifier get _connectionNotifier =>
       _container.read(connectionProvider.notifier);
 
+  /// 停止备份模块的所有轮询
+  ///
+  /// App 进入后台时调用，避免后台持续轮询消耗资源
+  /// 满足需求 12.4
+  void _stopBackupPolling() {
+    try {
+      // 检查 backupCoordinatorProvider 是否已初始化
+      // 如果用户从未进入备份模块，Provider 可能未被创建
+      if (_container.exists(backupCoordinatorProvider)) {
+        _container.read(backupCoordinatorProvider.notifier).stopAllPolling();
+        debugPrint('[Main] 已停止备份模块轮询');
+      }
+    } catch (e) {
+      // 静默处理异常，避免影响其他生命周期处理
+      debugPrint('[Main] 停止备份轮询时出错: $e');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     debugPrint('[Main] App lifecycle changed: $state');
@@ -144,6 +163,10 @@ class AppLifecycleObserver extends WidgetsBindingObserver {
         debugPrint('[Main] App paused');
         _pausedAt = DateTime.now();
         _connectionNotifier.onAppPaused();
+
+        // 停止备份模块的所有轮询，避免后台持续轮询消耗资源
+        // 满足需求 12.4
+        _stopBackupPolling();
         break;
 
       case AppLifecycleState.detached:

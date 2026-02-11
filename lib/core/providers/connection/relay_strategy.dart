@@ -76,19 +76,13 @@ class RelayStrategy implements ConnectionStrategy {
     // 获取 NAS PeerID
     final peerId = _nasPeerId ?? await _storage.read(key: _kNasPeerIdKey);
     if (peerId == null || peerId.isEmpty) {
-      // 使用默认 PeerID
-      final defaultPeerId = NasBridge.defaultNasPeerId;
-      if (defaultPeerId.isEmpty) {
-        return StrategyResult.failure(
-          error: '没有可用的 NAS PeerID',
-          reason: ConnectionFailureReason.relayConnectFailed,
-          detail: 'no_peer_id',
-        );
-      }
-      _nasPeerId = defaultPeerId;
-    } else {
-      _nasPeerId = peerId;
+      return StrategyResult.failure(
+        error: '没有可用的 NAS PeerID',
+        reason: ConnectionFailureReason.relayConnectFailed,
+        detail: 'no_peer_id',
+      );
     }
+    _nasPeerId = peerId;
 
     debugPrint('[RelayStrategy] 使用 PeerID: $_nasPeerId');
 
@@ -124,7 +118,7 @@ class RelayStrategy implements ConnectionStrategy {
 
     // 准备连接信息
     final baseUrl = 'http://127.0.0.1:${NasBridge.proxyPort}';
-    final hostHeader = NasBridge.currentNasHttpHost;
+    final hostHeader = NasBridge.relayNasHttpHost;
 
     // 重要：先更新 DioFactory.baseUrl，然后再验证
     // 这与原始代码的 _updateConnectionInfo 行为一致
@@ -164,13 +158,12 @@ class RelayStrategy implements ConnectionStrategy {
   Future<bool> ensureConnectedAsBackup({bool forceReconnect = false}) async {
     try {
       final peerId = _nasPeerId ?? await _storage.read(key: _kNasPeerIdKey);
-      final targetPeerId = peerId ?? NasBridge.defaultNasPeerId;
-      if (targetPeerId.isEmpty) {
+      if (peerId == null || peerId.isEmpty) {
         return false;
       }
       await NasBridge.startProxy(proxyPort: NasBridge.proxyPort);
       final result = await NasBridge.connectToRelay(
-        targetPeerId,
+        peerId,
         relayAddr: null,
         forceReconnect: forceReconnect,
       );
@@ -204,7 +197,7 @@ class RelayStrategy implements ConnectionStrategy {
       return false;
     }
 
-    final hostHeader = NasBridge.currentNasHttpHost;
+    final hostHeader = NasBridge.relayNasHttpHost;
     final verifyResult = await _verifyRelayStream(hostHeader);
     if (!verifyResult.success) {
       debugPrint(

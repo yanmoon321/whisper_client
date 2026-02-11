@@ -114,11 +114,17 @@ class MediaCarousel extends HookConsumerWidget {
       if (index < itemCount - 1) loadedIndices.add(index + 1);
     }
 
-    String buildCacheKey(String storageUuidValue, String path) {
+    String buildCacheKey(PostAttachment item) {
+      // 公共帖子使用绝对路径模式，直接用 fullPath 作为 key
+      if (item.isAbsolutePath) {
+        return item.fullPath;
+      }
+      // 本地帖子使用 storageUuid/username/path 格式
+      final uuid = item.storageUuid ?? storageUuid ?? '';
       return NasPathUtils.buildKey(
-        storageUuid: storageUuidValue,
+        storageUuid: uuid,
         username: postUsername,
-        path: path,
+        path: item.fullPath,
       );
     }
 
@@ -132,8 +138,7 @@ class MediaCarousel extends HookConsumerWidget {
       if (index + 1 < itemCount) {
         final nextItem = items[index + 1];
         if (nextItem.mediaType == MediaType.image) {
-          final uuid = nextItem.storageUuid ?? storageUuid ?? '';
-          final key = buildCacheKey(uuid, nextItem.fullPath);
+          final key = buildCacheKey(nextItem);
           keysToPreload.add(key);
         }
       }
@@ -141,8 +146,7 @@ class MediaCarousel extends HookConsumerWidget {
       if (index - 1 >= 0) {
         final prevItem = items[index - 1];
         if (prevItem.mediaType == MediaType.image) {
-          final uuid = prevItem.storageUuid ?? storageUuid ?? '';
-          final key = buildCacheKey(uuid, prevItem.fullPath);
+          final key = buildCacheKey(prevItem);
           keysToPreload.add(key);
         }
       }
@@ -391,6 +395,22 @@ class MediaCarousel extends HookConsumerWidget {
     final mediaQuery = MediaQuery.of(context);
     final dpr = mediaQuery.devicePixelRatio;
     final targetWidthPx = (mediaQuery.size.width * dpr).round().clamp(1, 2048);
+
+    // 公共帖子使用绝对路径模式
+    if (item.isAbsolutePath) {
+      return NasCachedImage.absolutePath(
+        path: item.fullPath,
+        fit: BoxFit.contain,
+        width: double.infinity,
+        memCacheWidth: targetWidthPx,
+        thumbnail: false,
+        preferOriginal: true,
+        placeholder: (context) =>
+            Container(color: appColors?.cardBackground ?? Colors.grey[100]),
+        errorWidget: (context, error) =>
+            _buildErrorPlaceholder(appColors, Icons.broken_image_outlined),
+      );
+    }
 
     return NasCachedImage(
       storageUuid: uuid,

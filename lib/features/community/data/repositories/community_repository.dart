@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/services/nas/nas_api.dart';
 import '../../models/post.dart';
+import '../../models/public_post.dart';
+import '../../models/public_post_attachment.dart';
+import '../../models/public_post_comment.dart';
 import '../../models/post_attachment.dart';
 import '../../models/tag.dart';
 import '../../models/comment.dart';
@@ -30,6 +33,36 @@ class PostListResponse {
       posts:
           (json['posts'] as List<dynamic>?)
               ?.map((e) => Post.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          [],
+      total: json['total'] is int
+          ? json['total']
+          : int.tryParse(json['total']?.toString() ?? '0') ?? 0,
+    );
+  }
+}
+
+/// 公共帖子列表响应（来自 P2P 网络广播）
+class PublicPostListResponse {
+  final bool success;
+  final String message;
+  final List<PublicPost> posts;
+  final int total;
+
+  const PublicPostListResponse({
+    required this.success,
+    required this.message,
+    required this.posts,
+    required this.total,
+  });
+
+  factory PublicPostListResponse.fromJson(Map<String, dynamic> json) {
+    return PublicPostListResponse(
+      success: json['success'] == true,
+      message: json['message']?.toString() ?? '',
+      posts:
+          (json['posts'] as List<dynamic>?)
+              ?.map((e) => PublicPost.fromJson(e as Map<String, dynamic>))
               .toList() ??
           [],
       total: json['total'] is int
@@ -676,7 +709,7 @@ class CommunityRepository {
   /// 发表帖子
   ///
   /// [privilege] 可见性: "public" 或 "private"（必须）
-  /// [username] 用户名称（必须）
+  /// [nickname] 用户昵称（必须）
   /// [title] 标题（必须）
   /// [storageUuid] 存储空间 UUID（必须）
   /// [content] 内容（可选）
@@ -693,7 +726,7 @@ class CommunityRepository {
   /// 返回新创建的帖子ID，失败返回null
   Future<String?> createPost({
     required String privilege,
-    required String username,
+    required String nickname,
     required String title,
     required String storageUuid,
     String? content,
@@ -712,7 +745,7 @@ class CommunityRepository {
     // 输出请求参数
     debugPrint('[CommunityRepository] createPost 请求参数:');
     debugPrint('  privilege: $privilege');
-    debugPrint('  username: $username');
+    debugPrint('  nickname: $nickname');
     debugPrint('  title: $title');
     debugPrint('  storage_uuid: $storageUuid');
     debugPrint('  content: $content');
@@ -730,7 +763,7 @@ class CommunityRepository {
     try {
       final response = await _api.createPost(
         privilege: privilege,
-        username: username,
+        nickname: nickname,
         title: title,
         storageUuid: storageUuid,
         content: content,
@@ -972,4 +1005,352 @@ class CommunityRepository {
       return (success: false, message: '删除帖子失败: $e', rowAffected: 0);
     }
   }
+
+  /// 广播帖子到网络
+  ///
+  /// [postId] 帖子ID
+  /// [scale] 广播范围（可选）
+  /// 返回是否成功
+  Future<({bool success, String message})> broadcastPost({
+    required String postId,
+    int? scale,
+    String? host,
+  }) async {
+    try {
+      debugPrint('[CommunityRepository] broadcastPost 请求: postId=$postId');
+
+      final response = await _api.postBroadcast(
+        postId: postId,
+        scale: scale,
+        host: host,
+      );
+
+      final data = response.data;
+      debugPrint('[CommunityRepository] broadcastPost 响应: $data');
+
+      // 解析响应数据，支持 Map 和 String 两种格式
+      Map<String, dynamic>? jsonData;
+      if (data is Map<String, dynamic>) {
+        jsonData = data;
+      } else if (data is String) {
+        // 响应可能是 JSON 字符串，尝试解析
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map<String, dynamic>) {
+            jsonData = parsed;
+          }
+        } catch (_) {
+          // 解析失败，忽略
+        }
+      }
+
+      if (jsonData != null) {
+        return (
+          success: jsonData['success'] == true,
+          message: jsonData['message']?.toString() ?? '',
+        );
+      }
+      return (success: false, message: '响应格式错误');
+    } catch (e) {
+      debugPrint('[CommunityRepository] broadcastPost 异常: $e');
+      return (success: false, message: '广播失败: $e');
+    }
+  }
+
+  /// 获取社区首页公共帖子列表
+  ///
+  /// 获取通过 P2P 网络广播的公共帖子（来自其他 NAS 节点）
+  ///
+  /// [page] 页码，从 1 开始
+  /// 返回公共帖子列表响应
+  Future<PublicPostListResponse> getPublicPosts({
+    int page = 1,
+    String? host,
+  }) async {
+    try {
+      debugPrint('[CommunityRepository] getPublicPosts 请求: page=$page');
+
+      final response = await _api.getPublicPosts(offset: page, host: host);
+      final data = response.data;
+
+      debugPrint('[CommunityRepository] getPublicPosts 响应: $data');
+
+      // 解析响应数据，支持 Map 和 String 两种格式
+      Map<String, dynamic>? jsonData;
+      if (data is Map<String, dynamic>) {
+        jsonData = data;
+      } else if (data is String) {
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map<String, dynamic>) {
+            jsonData = parsed;
+          }
+        } catch (_) {
+          // 解析失败
+        }
+      }
+
+      if (jsonData != null) {
+        return PublicPostListResponse.fromJson(jsonData);
+      }
+
+      return const PublicPostListResponse(
+        success: false,
+        message: '响应格式错误',
+        posts: [],
+        total: 0,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] getPublicPosts 异常: $e');
+      return PublicPostListResponse(
+        success: false,
+        message: '获取公共帖子失败: $e',
+        posts: const [],
+        total: 0,
+      );
+    }
+  }
+
+  /// 搜索社区帖子
+  ///
+  /// [keywords] 搜索关键词（空格分隔多个关键词）
+  /// [page] 分页页码
+  Future<PublicPostListResponse> searchPosts({
+    required String keywords,
+    int page = 1,
+    String? host,
+  }) async {
+    try {
+      debugPrint(
+        '[CommunityRepository] searchPosts 请求: keywords=$keywords, page=$page',
+      );
+
+      final response = await _api.searchPosts(
+        keywords: keywords,
+        pages: page,
+        host: host,
+      );
+      final data = response.data;
+
+      debugPrint('[CommunityRepository] searchPosts 响应: $data');
+
+      // 解析响应数据，支持 Map 和 String 两种格式
+      Map<String, dynamic>? jsonData;
+      if (data is Map<String, dynamic>) {
+        jsonData = data;
+      } else if (data is String) {
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map<String, dynamic>) {
+            jsonData = parsed;
+          }
+        } catch (_) {}
+      }
+
+      if (jsonData != null) {
+        return PublicPostListResponse.fromJson(jsonData);
+      }
+
+      return const PublicPostListResponse(
+        success: false,
+        message: '响应格式错误',
+        posts: [],
+        total: 0,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] searchPosts 异常: $e');
+      return PublicPostListResponse(
+        success: false,
+        message: '搜索帖子失败: $e',
+        posts: const [],
+        total: 0,
+      );
+    }
+  }
+
+  /// 获取公共帖子附件列表
+  ///
+  /// [postId] 帖子ID
+  /// 返回附件列表（仅展示，暂不支持下载）
+  Future<PublicPostAttachmentListResponse> getPublicPostAttachments({
+    required String postId,
+    String? host,
+  }) async {
+    try {
+      debugPrint(
+        '[CommunityRepository] getPublicPostAttachments 请求: postId=$postId',
+      );
+
+      final response = await _api.getPublicPostAttachments(
+        postId: postId,
+        host: host,
+      );
+      final data = response.data;
+
+      debugPrint('[CommunityRepository] getPublicPostAttachments 响应: $data');
+
+      // 解析响应数据
+      Map<String, dynamic>? jsonData;
+      if (data is Map<String, dynamic>) {
+        jsonData = data;
+      } else if (data is String) {
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map<String, dynamic>) {
+            jsonData = parsed;
+          }
+        } catch (_) {
+          // 解析失败
+        }
+      }
+
+      if (jsonData != null) {
+        return PublicPostAttachmentListResponse.fromJson(jsonData);
+      }
+
+      return const PublicPostAttachmentListResponse(
+        success: false,
+        message: '响应格式错误',
+        attachments: [],
+        total: 0,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] getPublicPostAttachments 异常: $e');
+      return PublicPostAttachmentListResponse(
+        success: false,
+        message: '获取附件列表失败: $e',
+        attachments: const [],
+        total: 0,
+      );
+    }
+  }
+
+  /// 获取公共帖子评论列表
+  ///
+  /// [postId] 帖子ID
+  /// 返回所有评论（一次性返回，包含一级和二级评论）
+  Future<PublicPostCommentListResponse> getPublicPostComments({
+    required String postId,
+    String? host,
+  }) async {
+    try {
+      debugPrint(
+        '[CommunityRepository] getPublicPostComments 请求: postId=$postId',
+      );
+
+      final response = await _api.getPublicPostComments(
+        postId: postId,
+        host: host,
+      );
+      final data = response.data;
+
+      debugPrint('[CommunityRepository] getPublicPostComments 响应: $data');
+
+      // 解析响应数据
+      Map<String, dynamic>? jsonData;
+      if (data is Map<String, dynamic>) {
+        jsonData = data;
+      } else if (data is String) {
+        try {
+          final parsed = jsonDecode(data);
+          if (parsed is Map<String, dynamic>) {
+            jsonData = parsed;
+          }
+        } catch (_) {
+          // 解析失败
+        }
+      }
+
+      if (jsonData != null) {
+        return PublicPostCommentListResponse.fromJson(jsonData);
+      }
+
+      return const PublicPostCommentListResponse(
+        success: false,
+        message: '响应格式错误',
+        comments: [],
+        total: 0,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] getPublicPostComments 异常: $e');
+      return PublicPostCommentListResponse(
+        success: false,
+        message: '获取评论列表失败: $e',
+        comments: const [],
+        total: 0,
+      );
+    }
+  }
+}
+
+/// 公共帖子附件列表响应
+class PublicPostAttachmentListResponse {
+  final bool success;
+  final String message;
+  final List<PublicPostAttachment> attachments;
+  final int total;
+
+  const PublicPostAttachmentListResponse({
+    required this.success,
+    required this.message,
+    required this.attachments,
+    required this.total,
+  });
+
+  factory PublicPostAttachmentListResponse.fromJson(Map<String, dynamic> json) {
+    return PublicPostAttachmentListResponse(
+      success: json['success'] == true,
+      message: json['message']?.toString() ?? '',
+      attachments:
+          (json['atts'] as List<dynamic>?)
+              ?.map(
+                (e) => PublicPostAttachment.fromJson(e as Map<String, dynamic>),
+              )
+              .toList() ??
+          [],
+      total: json['total'] is int
+          ? json['total']
+          : int.tryParse(json['total']?.toString() ?? '0') ?? 0,
+    );
+  }
+}
+
+/// 公共帖子评论列表响应
+class PublicPostCommentListResponse {
+  final bool success;
+  final String message;
+  final List<PublicPostComment> comments;
+  final int total;
+
+  const PublicPostCommentListResponse({
+    required this.success,
+    required this.message,
+    required this.comments,
+    required this.total,
+  });
+
+  factory PublicPostCommentListResponse.fromJson(Map<String, dynamic> json) {
+    return PublicPostCommentListResponse(
+      success: json['success'] == true,
+      message: json['message']?.toString() ?? '',
+      comments:
+          (json['comments'] as List<dynamic>?)
+              ?.map(
+                (e) => PublicPostComment.fromJson(e as Map<String, dynamic>),
+              )
+              .toList() ??
+          [],
+      total: json['total'] is int
+          ? json['total']
+          : int.tryParse(json['total']?.toString() ?? '0') ?? 0,
+    );
+  }
+
+  /// 获取一级评论列表
+  List<PublicPostComment> get topLevelComments =>
+      comments.where((c) => c.isTopLevel).toList();
+
+  /// 获取指定评论的二级评论（回复）
+  List<PublicPostComment> getReplies(String commentId) =>
+      comments.where((c) => c.replyId == commentId).toList();
 }

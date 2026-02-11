@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/theme/app_colors.dart';
 import '../models/app_tool_item.dart';
 
 /// 应用工具网格组件，以 4 列布局显示应用工具项
 ///
-/// 每个项目渲染为 SVG 图标和标签，并响应点击事件。
+/// 每个项目渲染为图标和标签，并响应点击事件。
 /// 用于 UserCenterPage 显示文件管理、下载等应用入口。
 class AppToolsGrid extends StatelessWidget {
   /// 要在网格中显示的应用工具项列表
@@ -18,21 +17,8 @@ class AppToolsGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
 
-    return Container(
-      padding: EdgeInsets.all(32.w),
-      decoration: BoxDecoration(
-        color: appColors?.elevatedCardBackground ?? Colors.white,
-        borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: (appColors?.iconColor ?? Colors.black).withValues(
-              alpha: 0.05,
-            ),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+    return Padding(
+      padding: EdgeInsets.all(16.w),
       child: apps.isEmpty
           ? _buildEmptyState(appColors)
           : GridView.builder(
@@ -70,7 +56,7 @@ class AppToolsGrid extends StatelessWidget {
   }
 }
 
-/// 单个应用项，包含 SVG 图标和标签，内部处理轻量防抖
+/// 单个应用项，包含图标和标签，内部处理轻量防抖
 class _AppToolItem extends StatefulWidget {
   final AppToolItem app;
   final AppColors? appColors;
@@ -106,9 +92,14 @@ class _AppToolItemState extends State<_AppToolItem> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(24.r),
-            child: SvgPicture.asset(app.svgPath, width: 96.w, height: 96.h),
+            child: Image.asset(
+              app.iconPath,
+              width: 110.w,
+              height: 110.h,
+              fit: BoxFit.contain,
+            ),
           ),
-          SizedBox(height: 12.h),
+          // SizedBox(height: 5.h),
           Text(
             app.label,
             style: TextStyle(

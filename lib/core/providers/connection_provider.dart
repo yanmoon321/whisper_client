@@ -373,11 +373,13 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
       if (rawUserInfo is! Map) return;
       final userInfo = rawUserInfo.cast<String, dynamic>();
 
-      ref.read(authProvider.notifier).updateUserProfileMeta(
-        nickname: userInfo['nickname']?.toString(),
-        avatarPath: userInfo['avatar_path']?.toString(),
-        intro: userInfo['intro']?.toString(),
-      );
+      ref
+          .read(authProvider.notifier)
+          .updateUserProfileMeta(
+            nickname: userInfo['nickname']?.toString(),
+            avatarPath: userInfo['avatar_path']?.toString(),
+            intro: userInfo['intro']?.toString(),
+          );
     } catch (_) {}
   }
 
@@ -490,11 +492,14 @@ class ConnectionNotifier extends Notifier<ConnectionState> {
     await NasBridge.clearDirTreeCache();
     debugPrint('[ConnectionNotifier] 目录树缓存已清除');
 
-    // 4. 重置连接状态
+    // 4. 重置连接状态（保留 currentHostHeader 供登录页回显设备 IP:Port）
+    final savedHostHeader = state.currentHostHeader;
     state = state.copyWith(clearPaths: true, clearConnectionInfo: true);
+    // 恢复 hostHeader，登出不应清除设备信息
+    state = state.copyWith(currentHostHeader: savedHostHeader);
     _setStatus(ConnectionStatus.disconnected);
     DioFactory.setBaseUrl('http://127.0.0.1:${NasBridge.proxyPort}/');
-    NasBridge.setCurrentNasHttpHost(NasBridge.defaultNasHttpHost);
+    NasBridge.setCurrentNasHttpHost('');
 
     // 5. 取消防抖定时器
     _debounceTimer?.cancel();

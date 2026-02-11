@@ -48,6 +48,9 @@ class CommentSection extends ConsumerWidget {
   /// 展开/折叠二级评论回调
   final Function(String commentId)? onToggleSubComments;
 
+  /// 是否为只读模式（公共帖子不允许评论）
+  final bool isReadOnly;
+
   const CommentSection({
     super.key,
     required this.comments,
@@ -62,6 +65,7 @@ class CommentSection extends ConsumerWidget {
     this.onUserTap,
     this.onLoadMore,
     this.onToggleSubComments,
+    this.isReadOnly = false,
   });
 
   @override

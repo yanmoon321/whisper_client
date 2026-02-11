@@ -20,17 +20,17 @@ const List<FunctionItem> allAvailableFunctions = [
   FunctionItem(
     id: 'nas_settings',
     svgPath: 'assets/icons/nas_settings_icon.svg',
-    label: 'NAS设置',
+    label: '设置',
   ),
   // 其他功能
   FunctionItem(
     id: 'network_settings',
-    svgPath: 'assets/icons/devices_icon.svg',
+    svgPath: 'assets/icons/network_settings.svg',
     label: '网络设置',
   ),
   FunctionItem(
     id: 'remote_access',
-    svgPath: 'assets/icons/transmission_icon.svg',
+    svgPath: 'assets/icons/remote_access.svg',
     label: '远程访问',
   ),
 ];

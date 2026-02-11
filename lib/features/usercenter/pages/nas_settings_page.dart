@@ -29,7 +29,7 @@ class NasSettingsPage extends StatelessWidget {
         ),
         centerTitle: true,
         title: Text(
-          'NAS设置',
+          '设置',
           style: TextStyle(
             fontSize: 36.sp,
             fontWeight: FontWeight.w600,
@@ -104,7 +104,7 @@ class NasSettingsPage extends StatelessWidget {
                 _SettingsItem(
                   icon: Icons.backup_outlined,
                   title: '备份和还原',
-                  onTap: () {},
+                  onTap: () => context.push('/backup'),
                   showDivider: false,
                 ),
               ],

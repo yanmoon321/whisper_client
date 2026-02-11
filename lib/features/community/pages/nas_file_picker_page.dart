@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../files/data/repositories/file_repository.dart';
 import '../../files/models/file_node.dart';
 import '../../files/providers/file_browser_provider.dart';
 import '../../files/utils/file_format_utils.dart';
+import '../../files/widgets/common/frosted_folder_icon.dart';
 import '../models/post_attachment.dart';
 
 /// NAS 文件选择器页面
@@ -537,11 +537,7 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
                   ),
                   child: Center(
                     child: node.isDirectory
-                        ? SvgPicture.asset(
-                            'assets/icons/folder_icon.svg',
-                            width: 130.w,
-                            height: 130.h,
-                          )
+                        ? AppFolderIcon(size: 130.r)
                         : _buildFileIcon(node, appColors),
                   ),
                 ),
@@ -599,11 +595,7 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
               height: 80.r,
               child: Center(
                 child: node.isDirectory
-                    ? SvgPicture.asset(
-                        'assets/icons/folder_icon.svg',
-                        width: 64.w,
-                        height: 64.h,
-                      )
+                    ? AppFolderIcon(size: 64.r)
                     : _buildFileIcon(node, appColors),
               ),
             ),
@@ -625,7 +617,7 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
                   ),
                   if (!node.isDirectory && node.sizeBytes != null)
                     Text(
-                      _formatFileSize(node.sizeBytes!),
+                      FileFormatUtils.formatBytes(node.sizeBytes),
                       style: TextStyle(fontSize: 24.sp, color: hintColor),
                     ),
                 ],
@@ -664,16 +656,6 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
       ),
       child: isSelected ? Icon(Icons.check, size: 28.r, color: cardBg) : null,
     );
-  }
-
-  /// 格式化文件大小
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 
   Widget _buildBottomBar(BuildContext context, AppColors? appColors) {

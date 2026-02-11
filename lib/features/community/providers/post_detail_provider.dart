@@ -6,7 +6,9 @@ import '../../../core/services/image/attachments_lru_cache.dart';
 import '../../../core/services/nas/nas_bridge.dart';
 import '../data/repositories/community_repository.dart';
 import '../models/comment.dart';
-import '../models/post.dart';
+import '../models/sub_comment.dart';
+import '../models/post_card_data.dart';
+import '../models/public_post.dart';
 import '../models/post_attachment.dart';
 import 'community_provider.dart';
 import 'post_detail_state.dart';
@@ -69,10 +71,10 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
   /// 只重排轮播图（carousel）附件，其他附件顺序保持不变
   List<PostAttachment> _reorderAttachmentsByCover(
     List<PostAttachment> attachments,
-    Post post,
+    PostCardData post,
   ) {
-    final coverImage = post.coverImage;
-    if (coverImage.isEmpty) {
+    final coverImage = post.postCoverImagePath;
+    if (coverImage == null || coverImage.isEmpty) {
       return attachments;
     }
     final carousels = attachments
@@ -95,11 +97,13 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
 
   /// 设置帖子并加载附件和评论
   ///
-  /// 直接使用传入的 Post 对象，只额外加载附件和评论
+  /// 支持 Post 和 PublicPost 两种类型
+  /// 直接使用传入的帖子对象，只额外加载附件和评论
   /// 避免重复请求帖子列表接口
-  Future<void> setPost(Post post) async {
-    final samePost = _currentPostId == post.id && state.post?.id == post.id;
-    _currentPostId = post.id;
+  Future<void> setPost(PostCardData post) async {
+    final samePost =
+        _currentPostId == post.postId && state.post?.postId == post.postId;
+    _currentPostId = post.postId;
     if (samePost) {
       if (state.currentMediaIndex != 0) {
         state = state.copyWith(currentMediaIndex: 0);
@@ -108,11 +112,11 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
     }
 
     // 使用 LRU 缓存获取附件（会更新访问顺序）
-    final cachedAttachments = _attachmentsCache.get(post.id);
+    final cachedAttachments = _attachmentsCache.get(post.postId);
     final hasCachedAttachments =
         cachedAttachments != null && cachedAttachments.isNotEmpty;
 
-    // 直接使用传入的 Post 对象
+    // 直接使用传入的帖子对象
     state = state.copyWith(
       post: post,
       attachments: cachedAttachments ?? const [],
@@ -120,16 +124,16 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
       likedCommentIds: const <String>{},
       currentMediaIndex: 0,
       isLoading: !hasCachedAttachments,
-      likeCount: post.likes,
-      downloadCount: post.views,
+      likeCount: post.postLikes,
+      downloadCount: post.postViews,
       clearError: true,
     );
 
     // 如果缓存命中，只加载评论；否则加载附件和评论
     if (hasCachedAttachments) {
-      await loadComments();
+      await _loadComments(post);
     } else {
-      await _loadAttachmentsAndComments();
+      await _loadAttachmentsAndComments(post);
     }
   }
 
@@ -149,28 +153,173 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
   String? get currentPostId => _currentPostId;
 
   /// 加载附件和评论（内部方法）
-  Future<void> _loadAttachmentsAndComments() async {
+  /// 根据帖子类型调用不同的 API
+  Future<void> _loadAttachmentsAndComments(PostCardData post) async {
     if (_currentPostId == null) return;
 
     try {
-      // 获取帖子附件
-      final attachments = await _repository.getPostAttachments(
-        postId: _currentPostId!,
-      );
+      List<PostAttachment> attachments;
 
-      final reordered = state.post != null
-          ? _reorderAttachmentsByCover(attachments, state.post!)
-          : attachments;
+      if (post.isPublicPost) {
+        // 公共帖子：使用 imageNames 构建轮播图 + 调用 API 获取附件列表
+        final publicPost = post as PublicPost;
+        debugPrint(
+          '[PostDetailNotifier] 公共帖子图片: imageNames=${publicPost.imageNames}, localPath=${publicPost.localPath}',
+        );
+
+        // 移除 localPath 开头的 / （如果有），与 coverImagePath 保持一致
+        final cleanPath = publicPost.localPath.startsWith('/')
+            ? publicPost.localPath.substring(1)
+            : publicPost.localPath;
+
+        // 将 imageNames 转换为轮播图附件列表
+        final carouselAttachments = publicPost.imageNames.map((imageName) {
+          return PostAttachment(
+            fileName: imageName,
+            fileType: 'image/jpeg', // 公共帖子轮播图默认都是图片
+            path: cleanPath,
+            storageUuid: null,
+            fileUuidName: imageName,
+            usage: AttachmentUsageType.carousel,
+            isAbsolutePath: true,
+          );
+        }).toList();
+
+        // 获取附件列表（attach 类型，用于详情页展示）
+        List<PostAttachment> fileAttachments = [];
+        try {
+          final attResponse = await _repository.getPublicPostAttachments(
+            postId: _currentPostId!,
+          );
+          if (attResponse.success) {
+            fileAttachments = attResponse.attachments.map((att) {
+              return PostAttachment(
+                fileName: att.filename,
+                fileType: att.filetype,
+                path: '',
+                storageUuid: null,
+                fileUuidName: att.filename,
+                usage: AttachmentUsageType.attach,
+                isAbsolutePath: true,
+              );
+            }).toList();
+          }
+        } catch (e) {
+          debugPrint('[PostDetailNotifier] 获取公共帖子附件失败: $e');
+        }
+
+        attachments = [...carouselAttachments, ...fileAttachments];
+
+        debugPrint(
+          '[PostDetailNotifier] 构建的附件列表: ${attachments.length} 个 '
+          '(轮播图: ${carouselAttachments.length}, 附件: ${fileAttachments.length}), '
+          'paths=${attachments.map((a) => a.fullPath).toList()}',
+        );
+      } else {
+        // 本地帖子：使用原有 API
+        attachments = await _repository.getPostAttachments(
+          postId: _currentPostId!,
+        );
+        attachments = _reorderAttachmentsByCover(attachments, post);
+      }
 
       // 使用 LRU 缓存存储附件（自动处理淘汰）
-      _attachmentsCache.put(_currentPostId!, reordered);
-      state = state.copyWith(attachments: reordered, isLoading: false);
+      _attachmentsCache.put(_currentPostId!, attachments);
+      state = state.copyWith(attachments: attachments, isLoading: false);
 
       // 加载评论
-      await loadComments();
+      await _loadComments(post);
     } catch (e) {
       debugPrint('[PostDetailNotifier] _loadAttachmentsAndComments error: $e');
       state = state.copyWith(isLoading: false, error: '加载附件失败: $e');
+    }
+  }
+
+  /// 加载评论（内部方法）
+  /// 根据帖子类型调用不同的 API
+  Future<void> _loadComments(PostCardData post) async {
+    if (_currentPostId == null || state.isLoadingComments) return;
+
+    state = state.copyWith(isLoadingComments: true, clearError: true);
+
+    try {
+      if (post.isPublicPost) {
+        // 公共帖子：使用公共帖子评论 API（一次性返回所有评论）
+        final response = await _repository.getPublicPostComments(
+          postId: _currentPostId!,
+        );
+
+        if (response.success) {
+          // 将公共帖子评论转换为 Comment 格式
+          // 先获取一级评论
+          final topLevelComments = response.topLevelComments;
+          final comments = topLevelComments.map((pc) {
+            // 获取该评论的二级评论
+            final replies = response.getReplies(pc.id);
+            return Comment(
+              id: pc.id,
+              content: pc.content,
+              commentUsername: pc.commentUser,
+              createdAt: pc.createdAt,
+              likes: pc.likes,
+              subCommentTotal: replies.length,
+              // 预加载二级评论
+              subComments: replies
+                  .map(
+                    (reply) => SubComment(
+                      id: reply.id,
+                      content: reply.content,
+                      commentUsername: reply.commentUser,
+                      createdAt: reply.createdAt,
+                      likes: reply.likes,
+                    ),
+                  )
+                  .toList(),
+              isExpanded: false,
+            );
+          }).toList();
+
+          state = state.copyWith(
+            comments: comments,
+            isLoadingComments: false,
+            hasMoreComments: false, // 公共帖子一次性返回所有评论
+            commentPage: 1,
+            commentTotal: response.total,
+            commentCount: response.total,
+          );
+        } else {
+          state = state.copyWith(
+            isLoadingComments: false,
+            error: response.message,
+          );
+        }
+      } else {
+        // 本地帖子：直接调用分页 API（不委托给 loadComments，避免 isLoadingComments 守卫冲突）
+        final response = await _repository.getPostComments(
+          postId: _currentPostId!,
+          count: _commentPageSize,
+          from: 1,
+        );
+
+        if (response.success) {
+          state = state.copyWith(
+            comments: response.comments,
+            isLoadingComments: false,
+            hasMoreComments: response.comments.length >= _commentPageSize,
+            commentPage: 1,
+            commentTotal: response.total,
+            commentCount: response.total,
+          );
+        } else {
+          state = state.copyWith(
+            isLoadingComments: false,
+            error: response.message,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[PostDetailNotifier] _loadComments error: $e');
+      state = state.copyWith(isLoadingComments: false, error: '加载评论失败: $e');
     }
   }
 
@@ -629,8 +778,23 @@ class PostDetailNotifier extends Notifier<PostDetailState> {
 
   /// 刷新帖子详情
   Future<void> refresh() async {
-    state = state.copyWith(commentPage: 1, hasMoreComments: true);
-    await loadPost();
+    final post = state.post;
+    if (post == null) return;
+
+    // 清除缓存，强制重新加载
+    if (_currentPostId != null) {
+      _attachmentsCache.remove(_currentPostId!);
+    }
+
+    state = state.copyWith(
+      commentPage: 1,
+      hasMoreComments: true,
+      isLoading: true,
+      attachments: const [],
+    );
+
+    // 重新加载附件和评论
+    await _loadAttachmentsAndComments(post);
   }
 
   /// 清除错误

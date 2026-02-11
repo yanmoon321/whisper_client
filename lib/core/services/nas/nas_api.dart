@@ -30,7 +30,8 @@ class Api {
 
   String? _sanitizeHost(String? url) {
     if (url == null) return null;
-    var host = url;
+    var host = url.trim();
+    if (host.isEmpty) return null;
     // 移除 scheme
     if (host.startsWith('http://')) {
       host = host.substring(7);
@@ -41,6 +42,7 @@ class Api {
     if (host.endsWith('/')) {
       host = host.substring(0, host.length - 1);
     }
+    if (host.trim().isEmpty) return null;
     return host;
   }
 
@@ -808,7 +810,7 @@ class Api {
   /// - insert_id: string 新建帖子的 UUID
   Future<Response> createPost({
     required String privilege,
-    required String username,
+    required String nickname,
     required String title,
     required String storageUuid,
     String? content,
@@ -826,7 +828,7 @@ class Api {
   }) {
     final requestData = <String, dynamic>{
       'privilege': privilege,
-      'username': username,
+      'nickname': nickname,
       'title': title,
       'storage_uuid': storageUuid,
       'is_publish': isPublish,
@@ -1041,6 +1043,7 @@ class Api {
   /// 通过缓存 key 下载文件（简化版）
   ///
   /// 缓存 key 格式: `storageUuid/username/path/to/file`
+  /// 公共帖子格式: `osdata/received_posts/postId/imagename`（不带前导 /）
   ///
   /// 这是 [downloadNormalFile] 的便捷方法，适用于从缓存 key 直接下载的场景
   ///
@@ -1056,11 +1059,547 @@ class Api {
     bool thumbnail = true,
     String? host,
   }) {
-    // 直接使用完整路径模式，path 参数会被原样使用
-    return downloadNormalFile(
-      path: '/$cacheKey',
-      thumbnail: thumbnail,
+    // 公共帖子路径以 osdata/ 开头，不需要加前导 /
+    // 本地帖子路径需要加前导 /
+    final path = cacheKey.startsWith('osdata/') ? cacheKey : '/$cacheKey';
+    return downloadNormalFile(path: path, thumbnail: thumbnail, host: host);
+  }
+
+  // ==================== 相册模块接口(弃用) ====================
+
+  /// 列出所有图片和视频文件
+  ///
+  /// POST `/app/photos/listPicFiles`
+  ///
+  /// 查询 NAS 上所有的图片和视频文件
+  /// 支持的格式：
+  /// - 图片: image/png, image/jpeg, image/gif, image/webp
+  /// - 视频: video/mp4, video/matroska, video/mpeg, video/VP8, video/vp9
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - files: array 文件列表
+  ///   - filename: string 文件名
+  ///   - file_path: string 完整路径（格式: /uuid/username/path/filename）
+  ///   - file_size: string 文件大小（字节）
+  ///   - created_at: string 创建时间（ISO 8601 格式）
+  Future<Response> listPicFiles({String? host}) {
+    return post('/app/photos/listPicFiles', host: host);
+  }
+
+  // ==================== 备份模块接口 ====================
+
+  // B2 默认配置（暂时写死）
+  static const String _defaultB2Details =
+      '{"B2_ACCOUNT_ID":"ba4c90f90001","B2_ACCOUNT_KEY":"004a36788501a929ae9511fb68345242e020a24384"}';
+  static const String _defaultRest =
+      '{"RESTIC_REST_USERNAME":"wxbnas","RESTIC_REST_PASSWORD":"XXXXX","REST_PASSWORD":"wxbnas"}';
+
+  // ---------- 仓库管理 ----------
+
+  /// 创建远程备份仓库
+  ///
+  /// POST `/backup/createRepo`
+  ///
+  /// 创建新的备份仓库（支持 B2、SFTP、REST 类型）
+  ///
+  /// 参数：
+  /// - repository: 仓库名（如 "b2:wxbnas:folder" 或 "rest:http://localhost:8000/"）
+  /// - category: 仓库类型，支持 "b2"、"sftp"、"rest"，默认 "b2"
+  /// - details: JSON 格式的详细配置字符串（可选，B2 类型默认使用内置配置）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  Future<Response> createBackupRepo({
+    required String repository,
+    String category = 'b2',
+    String? details,
+    String? host,
+  }) {
+    return post(
+      '/backup/createRepo',
       host: host,
+      data: {
+        'repository': repository,
+        'category': category,
+        'details': details ?? _defaultB2Details,
+      },
+    );
+  }
+
+  /// 查看远程仓库列表
+  ///
+  /// POST `/backup/listRepos`
+  ///
+  /// 获取当前用户的所有远程备份仓库
+  /// 调用后可获取 repo_id 用于 addBackupFolder
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - repos: array 仓库列表
+  ///   - repo_id: integer 仓库 ID
+  ///   - repository: string 仓库名称
+  ///   - category: string 仓库类型（b2/sftp/rest）
+  Future<Response> listBackupRepos({String? host}) {
+    return post('/backup/listRepos', host: host);
+  }
+
+  // ---------- 文件夹管理 ----------
+
+  /// 添加要备份的文件夹
+  ///
+  /// POST `/backup/addBackupFolder`
+  ///
+  /// 添加一个需要备份的目录到指定仓库
+  /// 需要先调用 listBackupRepos 获取 repo_id
+  ///
+  /// 参数：
+  /// - repoId: 远端仓库 ID（来自 listBackupRepos）
+  /// - username: 用户名
+  /// - storageUuid: 存储空间 UUID
+  /// - path: 要备份的路径（如 "/Picture/"）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  Future<Response> addBackupFolder({
+    required int repoId,
+    required String username,
+    required String storageUuid,
+    required String path,
+    String? host,
+  }) {
+    return post(
+      '/backup/addBackupFolder',
+      host: host,
+      data: {
+        'repo_id': repoId,
+        'username': username,
+        'storage_uuid': storageUuid,
+        'path': path,
+      },
+    );
+  }
+
+  /// 查看备份文件夹列表
+  ///
+  /// POST `/backup/viewFolders`
+  ///
+  /// 查看当前用户的所有备份文件夹
+  /// 调用后可获取 folder_id 用于 startBackup、viewSnapshots 等
+  ///
+  /// 参数：
+  /// - username: 用户名
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - folders: array 文件夹列表
+  ///   - folder_id: integer 文件夹 ID
+  ///   - path: string 路径
+  ///   - create_time: string 创建时间
+  Future<Response> viewBackupFolders({required String username, String? host}) {
+    return post(
+      '/backup/viewFolders',
+      host: host,
+      data: {'username': username},
+    );
+  }
+
+  // ---------- 备份任务 ----------
+
+  /// 开始备份任务
+  ///
+  /// POST `/backup/startBackup`
+  ///
+  /// 对指定文件夹执行备份
+  /// 需要先调用 viewBackupFolders 获取 folder_id
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID（来自 viewBackupFolders）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - task_id: integer 任务 ID（成功时返回）
+  Future<Response> startBackup({required int folderId, String? host}) {
+    return post(
+      '/backup/startBackup',
+      host: host,
+      data: {'folder_id': folderId},
+    );
+  }
+
+  /// 查看备份任务
+  ///
+  /// POST `/backup/viewBackupTasks`
+  ///
+  /// 查询指定文件夹的备份任务列表
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID
+  /// - status: 任务状态过滤（可选）
+  ///   - waiting: 等待开始
+  ///   - working: 上传中
+  ///   - failed: 上传失败
+  ///   - completed: 上传完成
+  ///   - notUpdate: 未更新上传
+  /// - createTimeStart: 创建时间范围起始（可选，格式: "2026-01-26 08:00:00"）
+  /// - createTimeEnd: 创建时间范围结束（可选）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - tasks: array 任务列表
+  ///   - status: string 状态
+  ///   - create_time: string 创建时间
+  ///   - start_time: string 开始时间
+  ///   - end_time: string 结束时间
+  Future<Response> viewBackupTasks({
+    required int folderId,
+    String? status,
+    String? createTimeStart,
+    String? createTimeEnd,
+    String? host,
+  }) {
+    final data = <String, dynamic>{'folder_id': folderId};
+    if (status != null) data['status'] = status;
+    if (createTimeStart != null) data['create_time_start'] = createTimeStart;
+    if (createTimeEnd != null) data['create_time_end'] = createTimeEnd;
+
+    return post('/backup/viewBackupTasks', host: host, data: data);
+  }
+
+  // ---------- 快照管理 ----------
+
+  /// 查看备份快照
+  ///
+  /// POST `/backup/viewSnapshots`
+  ///
+  /// 查看指定备份文件夹的所有快照
+  /// 调用后可获取 short_id 用于 removeSnapshot、restoreSnapshot
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID（来自 viewBackupFolders）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - snapshots: array 快照列表
+  ///   - time: string 快照时间
+  ///   - path: string 快照路径
+  ///   - short_id: string 短 ID
+  ///   - bytes_size: integer 快照大小（字节）
+  Future<Response> viewSnapshots({required int folderId, String? host}) {
+    return post(
+      '/backup/viewSnapshots',
+      host: host,
+      data: {'folder_id': folderId},
+    );
+  }
+
+  /// 删除快照
+  ///
+  /// POST `/backup/removeSnapshot`
+  ///
+  /// 删除指定的备份快照
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID
+  /// - shortId: 快照短 ID（来自 viewSnapshots）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  Future<Response> removeSnapshot({
+    required int folderId,
+    required String shortId,
+    String? host,
+  }) {
+    return post(
+      '/backup/removeSnapshot',
+      host: host,
+      data: {'folder_id': folderId, 'short_id': shortId},
+    );
+  }
+
+  /// 根据策略保留快照
+  ///
+  /// POST `/backup/keepSnapshots`
+  ///
+  /// 根据保留策略删除多余的快照
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID
+  /// - keepType: 保留类型（last/hourly/daily/weekly/monthly/yearly）
+  /// - count: 保留数量
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - keep: array 保留的快照列表
+  ///   - short_id: string 短 ID
+  ///   - time: string 时间
+  /// - remove: array 移除的快照列表
+  ///   - short_id: string 短 ID
+  ///   - time: string 时间
+  Future<Response> keepSnapshots({
+    required int folderId,
+    required String keepType,
+    required int count,
+    String? host,
+  }) {
+    return post(
+      '/backup/keepSnapshots',
+      host: host,
+      data: {'folder_id': folderId, 'keep_type': keepType, 'count': count},
+    );
+  }
+
+  // ---------- 恢复任务 ----------
+
+  /// 从快照恢复文件
+  ///
+  /// POST `/backup/restoreSnapshot`
+  ///
+  /// 从指定快照恢复文件到原目录
+  /// 需要先调用 viewSnapshots 获取 snapshot_short_id
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID
+  /// - snapshotShortId: 快照短 ID（来自 viewSnapshots）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - task_id: integer 任务 ID（成功时返回）
+  Future<Response> restoreSnapshot({
+    required int folderId,
+    required String snapshotShortId,
+    String? host,
+  }) {
+    return post(
+      '/backup/restoreSnapshot',
+      host: host,
+      data: {'folder_id': folderId, 'snapshot_short_id': snapshotShortId},
+    );
+  }
+
+  /// 查看恢复任务
+  ///
+  /// POST `/backup/viewRestoreTasks`
+  ///
+  /// 查询指定文件夹的恢复任务列表
+  ///
+  /// 参数：
+  /// - folderId: 备份文件夹 ID
+  /// - status: 任务状态过滤（可选）
+  ///   - waiting: 等待开始
+  ///   - working: 恢复中
+  ///   - failed: 恢复失败
+  ///   - completed: 恢复完成
+  /// - createTimeStart: 创建时间范围起始（可选，格式: "2026-01-26 08:00:00"）
+  /// - createTimeEnd: 创建时间范围结束（可选）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - tasks: array 任务列表
+  ///   - status: string 状态
+  ///   - create_time: string 创建时间
+  ///   - start_time: string 开始时间
+  ///   - end_time: string 结束时间
+  Future<Response> viewRestoreTasks({
+    required int folderId,
+    String? status,
+    String? createTimeStart,
+    String? createTimeEnd,
+    String? host,
+  }) {
+    final data = <String, dynamic>{'folder_id': folderId};
+    if (status != null) data['status'] = status;
+    if (createTimeStart != null) data['create_time_start'] = createTimeStart;
+    if (createTimeEnd != null) data['create_time_end'] = createTimeEnd;
+
+    return post('/backup/viewRestoreTasks', host: host, data: data);
+  }
+
+  /// 删除备份目录
+  ///
+  /// POST `/backup/removeBackupFolder`
+  ///
+  /// 参数：
+  /// - folder_id: int 目录ID
+  ///
+  /// 返回：
+  /// - success: bool 是否成功
+  /// - message: string 提示消息
+  Future<Response> removeBackupFolder({required int folderId, String? host}) {
+    return post(
+      '/backup/removeBackupFolder',
+      host: host,
+      data: {'folder_id': folderId},
+    );
+  }
+
+  // ==================== P2P 节点发现接口 ====================
+
+  /// 节点发现（测试用）
+  ///
+  /// POST `/peers/nodeDiscovery`
+  ///
+  /// 触发 NAS 节点发现流程
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  Future<Response> nodeDiscovery({String? host}) {
+    return post('/peers/nodeDiscovery', host: host);
+  }
+
+  /// 广播帖子到网络
+  ///
+  /// POST `/peers/postBroadcast`
+  /// 参数：
+  /// - post_id: 帖子ID
+  /// - scale: 广播范围（可选）
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  Future<Response> postBroadcast({
+    required String postId,
+    int? scale,
+    String? host,
+  }) {
+    final data = <String, dynamic>{'postid': postId};
+    if (scale != null) {
+      data['scale'] = scale;
+    }
+    return post('/peers/postBroadcast', host: host, data: data);
+  }
+
+  // ==================== 社区公共帖子接口 ====================
+
+  /// 获取社区首页公共帖子列表
+  ///
+  /// POST `/community/firstPagePostsMete`
+  ///
+  /// 获取通过 P2P 网络广播的公共帖子（来自其他 NAS 节点）
+  ///
+  /// 参数：
+  /// - offset: 页码，从 1 开始
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - posts: array 帖子列表
+  ///   - postId: string 帖子ID
+  ///   - author: string 作者用户名
+  ///   - title: string 标题
+  ///   - textcontent: string 正文内容
+  ///   - likes: int 点赞数
+  ///   - views: int 浏览量
+  ///   - sender: string 发送者 PeerID（暂不使用）
+  ///   - localPath: string 本地存储路径（需拼接前缀 /home/wxbnas/runtime）
+  ///   - imagenames: array 图片文件名列表（第一个为封面）
+  ///   - coverW: int 封面宽度
+  ///   - coverH: int 封面高度
+  ///   - received_at: string 接收时间（ISO 8601 格式）
+  /// - total: int 总数
+  Future<Response> getPublicPosts({int offset = 1, String? host}) {
+    return post(
+      '/community/firstPagePostsMete',
+      host: host,
+      data: {'offset': offset},
+    );
+  }
+
+  /// 搜索社区帖子
+  ///
+  /// POST `/community/SearchPost`
+  ///
+  /// 参数：
+  /// - keywords: 搜索关键词（空格分隔多个关键词）
+  /// - pages: 分页页码
+  ///
+  /// 返回：
+  /// - success: bool
+  /// - message: string
+  /// - posts: array 帖子列表（同 PublicPost 结构）
+  Future<Response> searchPosts({
+    required String keywords,
+    int pages = 1,
+    String? host,
+  }) {
+    return post(
+      '/community/SearchPost',
+      host: host,
+      data: {'keywords': keywords, 'pages': pages},
+    );
+  }
+
+  /// 获取公共帖子附件列表
+  ///
+  /// POST `/community/firstPagePostsAtts`
+  ///
+  /// 获取公共帖子的附件信息（仅展示，暂不支持下载）
+  ///
+  /// 参数：
+  /// - postid: 帖子ID
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - atts: array 附件列表
+  ///   - filename: string 文件名
+  ///   - filetype: string MIME 类型
+  ///   - order: int 排序顺序
+  /// - total: int 总数
+  Future<Response> getPublicPostAttachments({
+    required String postId,
+    String? host,
+  }) {
+    return post(
+      '/community/firstPagePostsAtts',
+      host: host,
+      data: {'postid': postId},
+    );
+  }
+
+  /// 获取公共帖子评论列表
+  ///
+  /// POST `/community/firstPagePostsComments`
+  ///
+  /// 获取公共帖子的所有评论（一次性返回）
+  ///
+  /// 参数：
+  /// - postid: 帖子ID
+  ///
+  /// 返回：
+  /// - success: bool 请求是否成功
+  /// - message: string 提示消息
+  /// - comments: array 评论列表
+  ///   - id: string 评论ID
+  ///   - postid: string 帖子ID
+  ///   - replyid: string 回复的评论ID（空字符串表示一级评论，有值表示二级评论）
+  ///   - commentuser: string 评论用户名
+  ///   - commentpeer: string 评论者 PeerID（暂不使用，保留字段）
+  ///   - create_at: string 创建时间（ISO 8601 格式）
+  ///   - likes: int 点赞数
+  ///   - content: string 评论内容（二级评论格式为 "@用户名 内容"）
+  /// - total: int 总数
+  Future<Response> getPublicPostComments({
+    required String postId,
+    String? host,
+  }) {
+    return post(
+      '/community/firstPagePostsComments',
+      host: host,
+      data: {'postid': postId},
     );
   }
 }

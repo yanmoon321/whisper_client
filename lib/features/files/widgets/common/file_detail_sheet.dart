@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../models/file_node.dart';
+import '../../utils/file_format_utils.dart';
 
 //详情
 class FileDetailSheet extends StatelessWidget {
@@ -62,7 +63,7 @@ class FileDetailSheet extends StatelessWidget {
             _detailRow('类型', _typeLabel(node)),
             if (node.documentKind != null)
               _detailRow('文档类型', _docKindLabel(node.documentKind)),
-            _detailRow('大小', _formatBytes(node.sizeBytes)),
+            _detailRow('大小', FileFormatUtils.formatBytes(node.sizeBytes)),
             _detailRow('修改时间', _formatDateTime(node.modifiedAt)),
             _detailRow('创建时间', _formatDateTime(node.createdAt)),
             _detailRow('MIME', node.fileType ?? '—'),
@@ -155,18 +156,6 @@ class FileDetailSheet extends StatelessWidget {
       default:
         return '—';
     }
-  }
-
-  String _formatBytes(int? bytes) {
-    if (bytes == null) return '—';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    double v = bytes.toDouble();
-    int i = 0;
-    while (v >= 1024 && i < units.length - 1) {
-      v /= 1024;
-      i++;
-    }
-    return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
   }
 
   String _formatDateTime(DateTime? dt) {

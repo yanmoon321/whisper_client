@@ -9,6 +9,7 @@ import '../../../core/providers/connection_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../models/post.dart';
+import '../models/post_card_data.dart';
 import '../models/group_card.dart';
 import '../providers/community_provider.dart';
 import '../providers/community_state.dart';
@@ -258,14 +259,15 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
           }
 
           final item = items[index];
-          if (item is Post) {
+          // 支持 Post 和 PublicPost 两种类型
+          if (item is PostCardData) {
             return PostCard(
-              key: ValueKey<String>('post_${item.id}'),
-              post: item,
+              key: ValueKey<String>('post_${item.postId}'),
+              data: item,
               onTap: () => _navigateToPostDetail(item),
               onLikeTap: () =>
-                  ref.read(communityProvider.notifier).toggleLike(item.id),
-              onAuthorTap: () => _navigateToUserProfile(item.postUsername),
+                  ref.read(communityProvider.notifier).toggleLike(item.postId),
+              onAuthorTap: () => _navigateToUserProfile(item.postAuthorName),
             );
           }
           if (item is GroupCard) {
@@ -385,8 +387,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   /// 搜索按钮点击
   /// 满足需求 1.5
   void _onSearchTap() {
-    // TODO: 导航到搜索页面
-    debugPrint('Navigate to search page');
+    context.push('/community_search');
   }
 
   /// 通知按钮点击
@@ -405,7 +406,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
 
   /// 导航到帖子详情页
   /// 满足需求 3.8
-  void _navigateToPostDetail(Post post) {
+  void _navigateToPostDetail(PostCardData post) {
     context.push('/post_detail', extra: post);
   }
 

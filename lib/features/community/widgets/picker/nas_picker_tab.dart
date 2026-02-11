@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../files/data/repositories/file_repository.dart';
 import '../../../files/models/file_node.dart';
 import '../../../files/utils/file_format_utils.dart';
+import '../../../files/widgets/common/frosted_folder_icon.dart';
 import '../../models/post_attachment.dart';
 import 'picker_config.dart';
 
@@ -516,11 +516,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
               ),
               child: Center(
                 child: node.isDirectory
-                    ? SvgPicture.asset(
-                        'assets/icons/folder_icon.svg',
-                        width: 48.r,
-                        height: 48.r,
-                      )
+                    ? AppFolderIcon(size: 48.r)
                     : _buildListFileIcon(node, appColors),
               ),
             ),
@@ -555,8 +551,8 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
               Icon(Icons.chevron_right, size: 40.r, color: hintColor)
             else
               Container(
-                width: 40.r,
-                height: 40.r,
+                width: 48.r,
+                height: 48.r,
                 decoration: BoxDecoration(
                   color: isSelected ? primaryBlue : Colors.transparent,
                   shape: BoxShape.circle,
@@ -564,7 +560,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
                     color: isSelected
                         ? primaryBlue
                         : (isDisabled ? Colors.grey[300]! : hintColor),
-                    width: 1.5,
+                    width: 1,
                   ),
                 ),
                 child: isSelected && selectionNumber != null
@@ -573,7 +569,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
                           '$selectionNumber',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: 22.sp,
+                            fontSize: 24.sp,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -598,7 +594,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
 
     // 文件显示大小
     if (!node.isDirectory && node.sizeBytes != null && node.sizeBytes! > 0) {
-      parts.add(_formatFileSize(node.sizeBytes!));
+      parts.add(FileFormatUtils.formatBytes(node.sizeBytes));
     }
 
     // 显示修改时间
@@ -623,16 +619,6 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
       // 往年：2023/12/23 14:30
       return '${date.year}/${date.month}/${date.day} $time';
     }
-  }
-
-  /// 格式化文件大小
-  String _formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
   }
 }
 

@@ -50,7 +50,7 @@ class FileFormatUtils {
   /// 格式化字节数为人类可读的大小字符串
   ///
   /// [bytes] 字节数，可为 null
-  /// 返回格式化后的字符串，如 "1.5 MB"、"256 KB"
+  /// 返回格式化后的字符串，如 "1.95 GB"、"25.6 MB"、"256 KB"
   /// 如果 bytes 为 null，返回 "—"
   static String formatBytes(int? bytes) {
     if (bytes == null) return '—';
@@ -61,7 +61,18 @@ class FileFormatUtils {
       v /= 1024;
       i++;
     }
-    return '${v.toStringAsFixed(v >= 100 ? 0 : 1)} ${units[i]}';
+
+    // 根据数值大小决定小数位数，避免 1.95 GB 被四舍五入成 2.0 GB
+    int decimals;
+    if (v >= 100) {
+      decimals = 0; // 100+ 不显示小数
+    } else if (v >= 10) {
+      decimals = 1; // 10-99 显示 1 位小数
+    } else {
+      decimals = 2; // <10 显示 2 位小数（如 1.95 GB）
+    }
+
+    return '${v.toStringAsFixed(decimals)} ${units[i]}';
   }
 
   /// 格式化日期时间为字符串

@@ -268,13 +268,13 @@ class _MediaGridItem extends StatelessWidget {
             appColors: appColors,
             thumbSizePx: thumbSizePx,
           ),
-          // 选择指示器（更大的圆形按钮）
+          // 选择指示器（圆形按钮）
           Positioned(
             top: 6.r,
             right: 6.r,
             child: Container(
-              width: 28.r,
-              height: 28.r,
+              width: 44.r,
+              height: 44.r,
               decoration: BoxDecoration(
                 color: isSelected ? primaryBlue : cardBg.withValues(alpha: 0.7),
                 shape: BoxShape.circle,
@@ -284,7 +284,7 @@ class _MediaGridItem extends StatelessWidget {
                 ),
               ),
               child: isSelected
-                  ? Icon(Icons.check, size: 18.r, color: cardBg)
+                  ? Icon(Icons.check, size: 28.r, color: cardBg)
                   : null,
             ),
           ),

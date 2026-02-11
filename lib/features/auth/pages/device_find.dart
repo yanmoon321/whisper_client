@@ -128,8 +128,7 @@ class _DeviceFindPageState extends State<DeviceFindPage>
 
     setState(() {
       _isScanning = true;
-      _statusText = '正在寻找同一网络下的设备...';
-      _devices = [];
+      _statusText = _devices.isEmpty ? '正在寻找同一网络下的设备...' : '正在刷新设备列表...';
     });
 
     try {
@@ -158,12 +157,13 @@ class _DeviceFindPageState extends State<DeviceFindPage>
       if (Platform.isAndroid) {
         if (await Permission.location.request().isDenied) {
           debugPrint('Location permission denied');
-          // 可以选择提示用户
         }
       }
 
+      // 本轮扫描新发现的设备（用于合并）
+      final newFoundDevices = <FoundDevice>[];
+
       // 开始新的 mDNS 扫描
-      // 服务类型: _nas-server._tcp (用户指定)
       _discovery = await nsd_service.startDiscovery(serviceTypeDiscover);
 
       _discovery!.addServiceListener((service, status) {
@@ -173,13 +173,9 @@ class _DeviceFindPageState extends State<DeviceFindPage>
             debugPrint(
               '[mDNS] Found service: ${service.name} at ${service.host}:${service.port}',
             );
-            // 注意：mDNS 发现的服务可能没有立即解析出 host/port，或者可能有多个地址
-            // nsd 包通常会自动解析
             final ip = service.host;
             final port = service.port;
             final txtRecord = service.txt;
-            //ASCII编码的txtRecord转换成字符型
-            // 将 txtRecord (Map<String, Uint8List?>?) 拼接成字符串
             final txtRecordString =
                 txtRecord?.entries
                     .map(
@@ -190,21 +186,29 @@ class _DeviceFindPageState extends State<DeviceFindPage>
             debugPrint('txtRecord: $txtRecordString');
 
             if (ip != null && port != null) {
-              // 避免重复添加 (根据 IP:Port 去重)
+              final device = FoundDevice(
+                name: service.name ?? 'Unknown NAS',
+                ip: ip,
+                port: port,
+                txtRecord: txtRecord,
+              );
+
+              // 记录本轮发现的设备
+              final alreadyInNew = newFoundDevices.any(
+                (d) => d.ip == ip && d.port == port,
+              );
+              if (!alreadyInNew) {
+                newFoundDevices.add(device);
+              }
+
+              // 避免重复添加到显示列表（根据 IP:Port 去重）
               final existingIndex = _devices.indexWhere(
                 (d) => d.ip == ip && d.port == port,
               );
               if (existingIndex == -1) {
                 if (mounted) {
                   setState(() {
-                    _devices.add(
-                      FoundDevice(
-                        name: service.name ?? 'Unknown NAS',
-                        ip: ip,
-                        port: port,
-                        txtRecord: txtRecord, // 需要在 FoundDevice 中添加此字段
-                      ),
-                    );
+                    _devices.add(device);
                     _statusText = '找到${_devices.length}个设备';
                   });
                 }
@@ -214,14 +218,18 @@ class _DeviceFindPageState extends State<DeviceFindPage>
         }
       });
 
-      // 5秒后自动停止扫描动画，但保持监听？或者停止监听？
-      // 通常扫描几秒后停止比较省电
-      Future.delayed(const Duration(seconds: 5), () {
+      // 10秒后停止扫描，合并结果
+      Future.delayed(const Duration(seconds: 10), () {
         if (mounted && _isScanning) {
+          // 合并：保留本轮发现的 + 上轮存在但本轮未响应的（可能只是响应慢）
+          // 只移除确实不存在的设备（连续两轮都没发现才移除）
+          // 这里简单策略：保留所有已发现的设备，不主动移除
           setState(() {
             _isScanning = false;
             if (_devices.isEmpty) {
               _statusText = '未发现设备';
+            } else {
+              _statusText = '找到${_devices.length}个设备';
             }
           });
           stopDiscovery(_discovery);
@@ -281,22 +289,26 @@ class _DeviceFindPageState extends State<DeviceFindPage>
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    IconButton(
-                      tooltip: '刷新',
-                      icon: const Icon(Icons.refresh),
-                      onPressed: _isScanning ? null : _startScan,
-                    ),
+                    _isScanning
+                        ? const SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: Padding(
+                              padding: EdgeInsets.all(12),
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : IconButton(
+                            tooltip: '刷新',
+                            icon: const Icon(Icons.refresh),
+                            onPressed: _startScan,
+                          ),
                   ],
                 ),
 
                 const SizedBox(height: 2),
 
-                if (_isScanning && _devices.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: CircularProgressIndicator(),
-                  )
-                else if (_devices.isEmpty && !_isScanning)
+                if (_devices.isEmpty && !_isScanning)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: Text(

@@ -98,6 +98,56 @@ class NasCachedImage extends ConsumerStatefulWidget {
     this.onFirstFrame,
   });
 
+  /// 使用绝对路径创建图片组件（用于公共帖子）
+  ///
+  /// 公共帖子的图片路径是绝对路径，不需要 storageUuid 和 postUsername
+  /// 路径格式: /home/wxbnas/runtime/received_posts/{postId}/{imagename}
+  ///
+  /// 使用示例：
+  /// ```dart
+  /// NasCachedImage.absolutePath(
+  ///   path: '/home/wxbnas/runtime/received_posts/xxx/img.jpg',
+  ///   thumbnail: true,
+  ///   fit: BoxFit.cover,
+  /// )
+  /// ```
+  factory NasCachedImage.absolutePath({
+    Key? key,
+    required String path,
+    bool thumbnail = true,
+    bool preferOriginal = false,
+    BoxFit? fit,
+    double? width,
+    double? height,
+    int? memCacheWidth,
+    int? memCacheHeight,
+    Widget Function(BuildContext context)? placeholder,
+    Widget Function(BuildContext context, Object error)? errorWidget,
+    VoidCallback? onFirstFrame,
+  }) {
+    // 使用特殊标记表示绝对路径模式
+    // storageUuid 和 postUsername 设为空字符串，path 保持完整路径
+    return NasCachedImage(
+      key: key,
+      storageUuid: '', // 空字符串表示绝对路径模式
+      postUsername: '',
+      path: path,
+      thumbnail: thumbnail,
+      preferOriginal: preferOriginal,
+      fit: fit,
+      width: width,
+      height: height,
+      memCacheWidth: memCacheWidth,
+      memCacheHeight: memCacheHeight,
+      placeholder: placeholder,
+      errorWidget: errorWidget,
+      onFirstFrame: onFirstFrame,
+    );
+  }
+
+  /// 是否为绝对路径模式（公共帖子）
+  bool get isAbsolutePathMode => storageUuid.isEmpty && postUsername.isEmpty;
+
   @override
   ConsumerState<NasCachedImage> createState() => _NasCachedImageState();
 
@@ -126,6 +176,11 @@ class _NasCachedImageState extends ConsumerState<NasCachedImage> {
 
   /// 生成缓存 key
   String get _cacheKey {
+    // 绝对路径模式：直接使用路径作为 key
+    if (widget.isAbsolutePathMode) {
+      return widget.path;
+    }
+    // 标准模式：storageUuid/username/path
     final normalizedPath = widget.path.startsWith('/')
         ? widget.path.substring(1)
         : widget.path;

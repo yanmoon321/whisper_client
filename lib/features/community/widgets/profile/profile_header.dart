@@ -121,9 +121,11 @@ class ProfileHeader extends ConsumerWidget {
                   ],
                 ],
               ),
-              SizedBox(height: 12.h),
-              // 用户ID（可复制）
-              _buildUserId(context),
+              // 用户ID（可复制）- 仅当有 PeerID 时显示
+              if (profile.peerId != null && profile.peerId!.isNotEmpty) ...[
+                SizedBox(height: 12.h),
+                _buildUserId(context),
+              ],
             ],
           ),
         ),
@@ -151,17 +153,16 @@ class ProfileHeader extends ConsumerWidget {
   /// 构建用户ID（可复制）
   /// 显示用户的 PeerID
   Widget _buildUserId(BuildContext context) {
-    // 优先使用 PeerID，如果没有则使用 username
-    final displayId = profile.peerId ?? profile.username;
+    final peerId = profile.peerId!;
     // 截取 PeerID 前 8 位 + ... + 后 4 位显示
-    final shortId = displayId.length > 16
-        ? '${displayId.substring(0, 8)}...${displayId.substring(displayId.length - 4)}'
-        : displayId;
+    final shortId = peerId.length > 16
+        ? '${peerId.substring(0, 8)}...${peerId.substring(peerId.length - 4)}'
+        : peerId;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () => _copyUserId(context, displayId),
+        onTap: () => _copyUserId(context, peerId),
         borderRadius: BorderRadius.circular(12.r),
         overlayColor: WidgetStateProperty.all(
           Colors.white.withValues(alpha: 0.08),

@@ -1,5 +1,7 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import '../../../../core/theme/app_colors.dart';
 
 /// 加号菜单弹窗
@@ -24,19 +26,41 @@ class AddMenuDialog extends StatelessWidget {
     required VoidCallback onPublishPostTap,
     required VoidCallback onCreateGroupTap,
   }) {
-    return showDialog(
+    return showGeneralDialog(
       context: context,
+      barrierDismissible: true,
+      barrierLabel: 'AddMenuDialog',
       barrierColor: Colors.black.withValues(alpha: 0.3),
-      builder: (context) => AddMenuDialog(
-        onPublishPostTap: () {
-          Navigator.pop(context);
-          onPublishPostTap();
-        },
-        onCreateGroupTap: () {
-          Navigator.pop(context);
-          onCreateGroupTap();
-        },
-      ),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (ctx, anim1, anim2) {
+        return AddMenuDialog(
+          onPublishPostTap: () {
+            Navigator.pop(ctx);
+            onPublishPostTap();
+          },
+          onCreateGroupTap: () {
+            Navigator.pop(ctx);
+            onCreateGroupTap();
+          },
+        );
+      },
+      // 动画设置
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            // 缩小时的起始比例，0.9 表示缩小到 90%，移动距离更小
+            scale: Tween<double>(begin: 0.9, end: 1.0).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
     );
   }
 
@@ -70,46 +94,48 @@ class AddMenuDialog extends StatelessWidget {
 
   /// 构建菜单内容
   Widget _buildMenuContent(BuildContext context, AppColors? appColors) {
-    return Container(
-      width: 320.w,
-      decoration: BoxDecoration(
-        color: appColors?.elevatedCardBackground ?? Colors.white,
-        borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.1),
-            blurRadius: 32,
-            offset: const Offset(0, 8),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(32.r),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          width: 340.w,
+          decoration: BoxDecoration(
+            // 半透明白色背景，让毛玻璃效果更明显
+            color: Colors.white.withValues(alpha: 0.85),
+            borderRadius: BorderRadius.circular(32.r),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 24,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 发布帖子选项
-          _buildMenuItem(
-            context,
-            icon: Icons.send_outlined,
-            label: '发布帖子',
-            onTap: onPublishPostTap,
-            appColors: appColors,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 发布帖子选项
+              _buildMenuItem(
+                context,
+                svgPath: 'assets/community_icon/create_group_icon.svg',
+                label: '发布帖子',
+                onTap: onPublishPostTap,
+                appColors: appColors,
+                isFirst: true,
+              ),
+              // 创建群聊空间选项
+              _buildMenuItem(
+                context,
+                svgPath: 'assets/community_icon/publish_icon.svg',
+                label: '创建群聊空间',
+                onTap: onCreateGroupTap,
+                appColors: appColors,
+                isLast: true,
+              ),
+            ],
           ),
-          // 分隔线
-          Divider(
-            height: 1,
-            color: appColors?.dividerColor,
-            indent: 32.w,
-            endIndent: 32.w,
-          ),
-          // 创建群聊空间选项
-          _buildMenuItem(
-            context,
-            icon: Icons.group_add_outlined,
-            label: '创建群聊空间',
-            onTap: onCreateGroupTap,
-            appColors: appColors,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -117,25 +143,39 @@ class AddMenuDialog extends StatelessWidget {
   /// 构建菜单项
   Widget _buildMenuItem(
     BuildContext context, {
-    required IconData icon,
+    required String svgPath,
     required String label,
     required VoidCallback onTap,
     required AppColors? appColors,
+    bool isFirst = false,
+    bool isLast = false,
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(24.r),
+      borderRadius: BorderRadius.vertical(
+        top: isFirst ? Radius.circular(32.r) : Radius.zero,
+        bottom: isLast ? Radius.circular(32.r) : Radius.zero,
+      ),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 32.w, vertical: 28.h),
+        padding: EdgeInsets.symmetric(horizontal: 40.w, vertical: 20.h),
         child: Row(
           children: [
-            Icon(icon, size: 40.r, color: appColors?.iconColor),
-            SizedBox(width: 24.w),
+            SvgPicture.asset(
+              svgPath,
+              width: 56.r,
+              height: 56.r,
+              colorFilter: ColorFilter.mode(
+                appColors?.defaultTextColor ?? const Color(0xFF1F2329),
+                BlendMode.srcIn,
+              ),
+            ),
+            SizedBox(width: 20.w),
             Expanded(
               child: Text(
                 label,
                 style: TextStyle(
                   fontSize: 28.sp,
+                  fontWeight: FontWeight.w500,
                   color: appColors?.defaultTextColor,
                 ),
               ),
@@ -172,7 +212,7 @@ class AddMenuPopup extends StatelessWidget {
 
     return PopupMenuButton<String>(
       offset: Offset(0, 16.h),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24.r)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32.r)),
       color: appColors?.elevatedCardBackground ?? Colors.white,
       elevation: 8,
       onSelected: (value) {
@@ -190,16 +230,21 @@ class AddMenuPopup extends StatelessWidget {
           value: 'publish',
           child: Row(
             children: [
-              Icon(
-                Icons.send_outlined,
-                size: 40.r,
-                color: appColors?.iconColor,
+              SvgPicture.asset(
+                'assets/icons/publish_post.svg',
+                width: 48.r,
+                height: 48.r,
+                colorFilter: ColorFilter.mode(
+                  appColors?.defaultTextColor ?? const Color(0xFF1F2329),
+                  BlendMode.srcIn,
+                ),
               ),
-              SizedBox(width: 24.w),
+              SizedBox(width: 32.w),
               Text(
                 '发布帖子',
                 style: TextStyle(
-                  fontSize: 28.sp,
+                  fontSize: 32.sp,
+                  fontWeight: FontWeight.w500,
                   color: appColors?.defaultTextColor,
                 ),
               ),
@@ -210,16 +255,21 @@ class AddMenuPopup extends StatelessWidget {
           value: 'group',
           child: Row(
             children: [
-              Icon(
-                Icons.group_add_outlined,
-                size: 40.r,
-                color: appColors?.iconColor,
+              SvgPicture.asset(
+                'assets/icons/create_group.svg',
+                width: 48.r,
+                height: 48.r,
+                colorFilter: ColorFilter.mode(
+                  appColors?.defaultTextColor ?? const Color(0xFF1F2329),
+                  BlendMode.srcIn,
+                ),
               ),
-              SizedBox(width: 24.w),
+              SizedBox(width: 32.w),
               Text(
                 '创建群聊空间',
                 style: TextStyle(
-                  fontSize: 28.sp,
+                  fontSize: 32.sp,
+                  fontWeight: FontWeight.w500,
                   color: appColors?.defaultTextColor,
                 ),
               ),

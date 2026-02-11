@@ -101,6 +101,14 @@ class UserProfileCacheService {
         return null;
       }
 
+      // 缓存缺少必要字段（peerId），视为无效
+      if (profile.peerId == null || profile.peerId!.isEmpty) {
+        if (kDebugMode) {
+          debugPrint('[UserProfileCache] 缓存缺少 peerId，视为无效: $username');
+        }
+        return null;
+      }
+
       if (kDebugMode) {
         debugPrint('[UserProfileCache] 命中缓存: $username');
       }

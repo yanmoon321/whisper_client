@@ -24,7 +24,15 @@ class NasImageKey {
     required this.cacheHeight,
   });
 
+  /// 是否为绝对路径模式（公共帖子）
+  bool get isAbsolutePathMode => storageUuid.isEmpty && postUsername.isEmpty;
+
   String get cacheKey {
+    // 绝对路径模式：直接使用路径作为 key
+    if (isAbsolutePathMode) {
+      return path;
+    }
+    // 标准模式：storageUuid/username/path
     final normalizedPath = path.startsWith('/') ? path.substring(1) : path;
     return '$storageUuid/$postUsername/$normalizedPath';
   }
@@ -117,11 +125,21 @@ class NasImageProvider extends ImageProvider<NasImageKey> {
 
   Future<ui.Codec> _loadAsync(NasImageKey key) async {
     final cacheService = ImageCacheService.instance;
+
+    // 根据路径模式选择不同的下载方式
     final bytes = await cacheService.getOrDownload(
       key.cacheKey,
       thumbnail: key.thumbnail,
-      downloader: () =>
-          api.downloadByKey(key.cacheKey, thumbnail: key.thumbnail),
+      downloader: () {
+        if (key.isAbsolutePathMode) {
+          // 绝对路径模式（公共帖子）：使用 downloadByKey
+          // downloadByKey 会根据路径前缀自动处理是否添加前导 /
+          return api.downloadByKey(key.cacheKey, thumbnail: key.thumbnail);
+        } else {
+          // 标准模式：使用 downloadByKey
+          return api.downloadByKey(key.cacheKey, thumbnail: key.thumbnail);
+        }
+      },
     );
 
     if (bytes == null || bytes.isEmpty) {

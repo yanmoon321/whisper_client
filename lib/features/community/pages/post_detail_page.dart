@@ -7,7 +7,7 @@ import '../../../core/widgets/common/app_bar_icon_button.dart';
 import '../../../core/widgets/common/app_avatar.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/services/toast/app_toast.dart';
-import '../models/post.dart';
+import '../models/post_card_data.dart';
 import '../models/post_attachment.dart';
 import '../models/comment.dart';
 import '../providers/post_detail_provider.dart';
@@ -24,9 +24,10 @@ import '../widgets/detail/fullscreen_image_viewer.dart';
 /// 帖子详情页面
 ///
 /// 显示帖子完整内容、媒体轮播、评论区和互动栏
+/// 支持本地帖子 (Post) 和公共帖子 (PublicPost)
 /// 满足需求 12.1, 12.2, 12.3, 12.4, 12.5, 12.6
 class PostDetailPage extends ConsumerStatefulWidget {
-  final Post post;
+  final PostCardData post;
 
   const PostDetailPage({super.key, required this.post});
 
@@ -76,7 +77,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     final uiState = ref.watch(
       postDetailProvider.select((s) => s.copyWith(currentMediaIndex: 0)),
     );
-    final post = uiState.post?.id == widget.post.id
+    final post = uiState.post?.postId == widget.post.postId
         ? uiState.post!
         : widget.post;
 
@@ -106,7 +107,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   /// 构建顶部导航栏
   PreferredSizeWidget _buildAppBar(
     BuildContext context,
-    Post post,
+    PostCardData post,
     AppColors? appColors,
   ) {
     // 获取当前登录用户名
@@ -115,13 +116,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     final currentAvatarPath = ref.watch(authProvider).avatarPath;
     // 判断是否是当前用户发布的帖子
     final isOwnPost =
-        currentUsername != null && currentUsername == post.postUsername;
-    final resolvedAvatar = isOwnPost ? currentAvatarPath : post.authorAvatar;
+        currentUsername != null && currentUsername == post.postAuthorName;
+    final resolvedAvatar = isOwnPost
+        ? currentAvatarPath
+        : post.postAuthorAvatar;
     final resolvedName = isOwnPost
         ? ((currentNickname?.trim().isNotEmpty == true)
               ? currentNickname!.trim()
-              : post.postUsername)
-        : post.postUsername;
+              : post.postAuthorName)
+        : post.postAuthorName;
 
     return AppBar(
       backgroundColor: appColors?.scaffoldBackground,
@@ -140,7 +143,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       ),
       titleSpacing: 0,
       title: GestureDetector(
-        onTap: () => _navigateToUserProfile(post.postUsername),
+        onTap: () => _navigateToUserProfile(post.postAuthorName),
         behavior: HitTestBehavior.opaque,
         child: Row(
           children: [
@@ -165,11 +168,17 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       actions: [
         // 关注按钮
         _buildFollowButton(appColors),
-        IconButton(
-          icon: Icon(Icons.more_horiz, color: appColors?.iconColor, size: 44.r),
-          onPressed: () =>
-              _showMoreActions(context, post, isOwnPost, appColors),
-        ),
+        // 公共帖子不显示更多操作按钮（无法删除）
+        if (!post.isPublicPost)
+          IconButton(
+            icon: Icon(
+              Icons.more_horiz,
+              color: appColors?.iconColor,
+              size: 44.r,
+            ),
+            onPressed: () =>
+                _showMoreActions(context, post, isOwnPost, appColors),
+          ),
       ],
     );
   }
@@ -177,7 +186,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   /// 构建内容区域
   Widget _buildContent(
     BuildContext context,
-    Post post,
+    PostCardData post,
     PostDetailState state,
     AppColors? appColors,
   ) {
@@ -191,11 +200,11 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
             _buildMediaSectionWithIndicator(context, post, appColors),
             // 2. 标题
             SizedBox(height: 24.h),
-            PostTitle(title: post.title),
+            PostTitle(title: post.postTitle),
             // 3. 正文内容
-            if (post.content.isNotEmpty) ...[
+            if (post.postContent.isNotEmpty) ...[
               SizedBox(height: 16.h),
-              PostContent(content: post.content),
+              PostContent(content: post.postContent),
             ],
             // 4. 附件列表（所有格式）
             if (state.fileAttachments.isNotEmpty) ...[
@@ -206,15 +215,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               ),
             ],
             // 5. 话题标签
-            if (post.tags.isNotEmpty) ...[
+            if (post.postTags.isNotEmpty) ...[
               SizedBox(height: 24.h),
-              PostTags(tags: post.tags, onTagTap: _handleTagTap),
+              PostTags(tags: post.postTags, onTagTap: _handleTagTap),
             ],
             // 6. 日期+位置
             SizedBox(height: 24.h),
             PostPublishInfo(
-              createdAt: post.createdAt,
-              location: post.postPosition,
+              createdAt: post.postCreatedAt,
+              location: post.postLocationName,
             ),
             // 评论区
             SizedBox(height: 32.h),
@@ -235,6 +244,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               onToggleSubComments: (commentId) => ref
                   .read(postDetailProvider.notifier)
                   .toggleSubComments(commentId),
+              // 公共帖子禁用评论功能
+              isReadOnly: post.isPublicPost,
             ),
             // 底部安全区域
             SizedBox(height: 32.h),
@@ -253,7 +264,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   /// 构建媒体区域（独立处理加载状态），仅显示轮播图附件并包含指示器
   Widget _buildMediaSectionWithIndicator(
     BuildContext context,
-    Post post,
+    PostCardData post,
     AppColors? appColors,
   ) {
     return Consumer(
@@ -262,14 +273,14 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
           postDetailProvider.select(
             (s) => (
               isLoading: s.isLoading,
-              postId: s.post?.id,
+              postId: s.post?.postId,
               attachments: s.carouselAttachments,
               currentIndex: s.currentMediaIndex,
             ),
           ),
         );
 
-        final isCurrentPost = mediaState.postId == post.id;
+        final isCurrentPost = mediaState.postId == post.postId;
         final carousels = mediaState.attachments;
         final hasValidCarousels = isCurrentPost && carousels.isNotEmpty;
 
@@ -279,8 +290,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         final maxHeight = screenHeight * 0.7;
 
         double mediaHeight = screenHeight * 0.7;
-        final coverWidth = post.coverWidth;
-        final coverHeight = post.coverHeight;
+        final coverWidth = post.postCoverWidth;
+        final coverHeight = post.postCoverHeight;
         if (coverWidth != null &&
             coverHeight != null &&
             coverWidth > 0 &&
@@ -308,8 +319,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               height: mediaHeight,
               child: MediaCarousel(
                 items: carousels,
-                postUsername: post.postUsername,
-                storageUuid: post.storageUuid,
+                postUsername: post.postAuthorName,
+                storageUuid: post.postStorageUuid,
                 currentIndex: mediaState.currentIndex,
                 showIndicator: false,
                 onIndexChanged: (index) {
@@ -549,8 +560,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       FullscreenImageViewer.show(
         context,
         images: images,
-        postUsername: post.postUsername,
-        storageUuid: post.storageUuid,
+        postUsername: post.postAuthorName,
+        storageUuid: post.postStorageUuid,
         initialIndex: imageIndex >= 0 ? imageIndex : 0,
       );
     } else if (item.mediaType == MediaType.video) {
@@ -666,7 +677,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
   void _showMoreActions(
     BuildContext context,
-    Post post,
+    PostCardData post,
     bool isOwnPost,
     AppColors? appColors,
   ) {
@@ -701,7 +712,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
                     _handleShare();
                   },
                 ),
-                if (isOwnPost)
+                // 只有本地帖子且是自己的帖子才能删除
+                if (isOwnPost && !post.isPublicPost)
                   ListTile(
                     leading: const Icon(
                       Icons.delete_outline,
@@ -732,9 +744,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   /// 处理删除帖子
   Future<void> _handleDelete(
     BuildContext context,
-    Post post,
+    PostCardData post,
     AppColors? appColors,
   ) async {
+    // 公共帖子不能删除
+    if (post.isPublicPost) {
+      AppToast.warning('公共帖子无法删除');
+      return;
+    }
+
     // 显示确认对话框
     final confirmed = await showDialog<bool>(
       context: context,
@@ -782,15 +800,15 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
 
     // 调用删除接口（Authorization 由 Dio 拦截器统一添加）
     final repository = ref.read(communityRepositoryProvider);
-    final result = await repository.removePosts(postIds: [post.id]);
+    final result = await repository.removePosts(postIds: [post.postId]);
 
     if (!mounted) return;
 
     if (result.success) {
       // 删除成功，从列表中移除帖子（不刷新整个列表，保持滚动位置）
-      ref.read(communityProvider.notifier).removePost(post.id);
+      ref.read(communityProvider.notifier).removePost(post.postId);
       // 同时从个人主页列表中移除（如果用户在个人主页删除的）
-      ref.read(userProfileProvider.notifier).removePost(post.id);
+      ref.read(userProfileProvider.notifier).removePost(post.postId);
       AppToast.success('帖子已删除');
       Navigator.pop(this.context);
     } else {

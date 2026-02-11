@@ -679,7 +679,7 @@ class _ProfileContent extends ConsumerWidget {
                       final post = posts[index];
                       return PostCard(
                         key: ValueKey<String>('user_profile_post_${post.id}'),
-                        post: post,
+                        data: post,
                         onTap: () => context.push('/post_detail', extra: post),
                         onLikeTap: () {},
                         onAuthorTap: () {

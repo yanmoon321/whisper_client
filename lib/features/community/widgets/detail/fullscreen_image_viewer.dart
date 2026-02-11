@@ -160,16 +160,20 @@ class FullscreenImageViewer extends HookConsumerWidget {
     final topPadding = mediaQuery.padding.top;
     final bottomPadding = mediaQuery.padding.bottom;
 
+    // 公共帖子使用绝对路径模式
+    final isAbsolutePath = image.isAbsolutePath;
+
     return PhotoViewGalleryPageOptions.customChild(
       child: _NasPhotoViewChild(
         index: index,
-        storageUuid: uuid,
-        postUsername: postUsername,
+        storageUuid: isAbsolutePath ? '' : uuid,
+        postUsername: isAbsolutePath ? '' : postUsername,
         path: image.fullPath,
         api: api,
         topPadding: topPadding,
         bottomPadding: bottomPadding,
         isVideo: image.mediaType == MediaType.video,
+        isAbsolutePath: isAbsolutePath,
         onStatusChanged: (_, __) {},
         onRegisterCallback: (_) {},
       ),
@@ -221,6 +225,9 @@ class _NasPhotoViewChild extends StatefulWidget {
   final void Function(bool hasOriginal, bool loading) onStatusChanged;
   final void Function(VoidCallback callback) onRegisterCallback;
 
+  /// 是否使用绝对路径（公共帖子使用）
+  final bool isAbsolutePath;
+
   const _NasPhotoViewChild({
     required this.index,
     required this.storageUuid,
@@ -232,6 +239,7 @@ class _NasPhotoViewChild extends StatefulWidget {
     required this.onStatusChanged,
     required this.onRegisterCallback,
     this.isVideo = false,
+    this.isAbsolutePath = false,
   });
 
   @override
@@ -253,6 +261,11 @@ class _NasPhotoViewChildState extends State<_NasPhotoViewChild> {
   int _requestToken = 0;
 
   String get _cacheKey {
+    // 公共帖子使用绝对路径作为缓存 key
+    if (widget.isAbsolutePath) {
+      return widget.path;
+    }
+    // 本地帖子使用 storageUuid/username/path 格式
     final normalizedPath = widget.path.startsWith('/')
         ? widget.path.substring(1)
         : widget.path;

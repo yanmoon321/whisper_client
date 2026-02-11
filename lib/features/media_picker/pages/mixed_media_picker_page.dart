@@ -119,11 +119,7 @@ class _MixedMediaPickerPageState extends ConsumerState<MixedMediaPickerPage> {
             padding: EdgeInsets.zero,
             iconSize: 46.r,
             onPressed: onBack,
-            icon: Icon(
-              Icons.arrow_back_ios_new,
-              size: 46.r,
-              color: textColor,
-            ),
+            icon: Icon(Icons.arrow_back_ios_new, size: 46.r, color: textColor),
           ),
           Expanded(
             child: GestureDetector(

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/providers/connection_provider.dart';
 import '../../../core/theme/app_colors.dart';
 
@@ -46,21 +47,8 @@ class DeviceCard extends ConsumerWidget {
     // 根据连接状态获取显示信息
     final displayInfo = getConnectionDisplayInfo(status, appColors);
 
-    return Container(
+    return Padding(
       padding: EdgeInsets.all(32.w),
-      decoration: BoxDecoration(
-        color: appColors?.elevatedCardBackground ?? Colors.white,
-        borderRadius: BorderRadius.circular(24.r),
-        boxShadow: [
-          BoxShadow(
-            color: (appColors?.iconColor ?? Colors.black).withValues(
-              alpha: 0.05,
-            ),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
       child: Row(
         children: [
           Expanded(
@@ -101,7 +89,8 @@ class DeviceCard extends ConsumerWidget {
                       style: TextStyle(
                         fontSize: 26.sp,
                         color:
-                            appColors?.primaryBlue ?? const Color(0xFF317EF9),
+                            appColors?.explainTextColor ??
+                            const Color(0xFF6C737E),
                       ),
                     ),
                     // if (hasRelayBackup) ...[
@@ -196,7 +185,7 @@ class DeviceCard extends ConsumerWidget {
                       ),
                       decoration: BoxDecoration(
                         color: displayInfo.statusColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8.r),
+                        borderRadius: BorderRadius.circular(20.r),
                       ),
                       child: Text(
                         displayInfo.statusText,
@@ -211,21 +200,12 @@ class DeviceCard extends ConsumerWidget {
               ],
             ),
           ),
-          // 设备图标
-          Container(
-            width: 100.w,
-            height: 100.w,
-            decoration: BoxDecoration(
-              color: appColors?.deviceIconBackground ?? const Color(0xFF2F343B),
-              borderRadius: BorderRadius.circular(16.r),
-            ),
-            child: Center(
-              child: Icon(
-                Icons.dns,
-                size: 48.w,
-                color: appColors?.cardBackground ?? Colors.white,
-              ),
-            ),
+          // 设备图标 - 使用自定义 NAS 图标，指示灯颜色随连接状态变化
+          _NasIcon(
+            size: 100.w,
+            indicatorColor: displayInfo.isOnline
+                ? const Color(0xFF19DD30) // 绿色 - 在线
+                : const Color(0xFFFF3B30), // 红色 - 离线
           ),
         ],
       ),
@@ -244,7 +224,7 @@ class DeviceCard extends ConsumerWidget {
         return ConnectionDisplayInfo(
           connectionText: '局域网连接',
           statusText: '正常',
-          statusColor: appColors?.primaryBlue ?? const Color(0xFF317EF9),
+          statusColor: const Color(0xFF19A84C), // 绿色
           iconData: Icons.wifi,
           isOnline: true,
         );
@@ -252,7 +232,7 @@ class DeviceCard extends ConsumerWidget {
         return ConnectionDisplayInfo(
           connectionText: '中继连接',
           statusText: '正常',
-          statusColor: const Color(0xFFFF9500),
+          statusColor: const Color(0xFF19A84C), // 绿色
           iconData: Icons.cloud_outlined,
           isOnline: true,
         );
@@ -401,4 +381,89 @@ class _SixPointStarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// NAS 设备图标组件 - 使用 SVG 并支持动态指示灯颜色
+///
+/// 三个小圆点的颜色会根据连接状态动态变化：
+/// - 在线：绿色 (#19DD30)
+/// - 离线：红色 (#FF3B30)
+class _NasIcon extends StatelessWidget {
+  final double size;
+  final Color indicatorColor;
+
+  const _NasIcon({required this.size, required this.indicatorColor});
+
+  @override
+  Widget build(BuildContext context) {
+    // SVG 原始尺寸
+    const svgWidth = 105.0;
+    const svgHeight = 115.0;
+
+    // 计算实际高度保持宽高比
+    final actualHeight = size * (svgHeight / svgWidth);
+
+    // 缩放因子
+    final sx = size / svgWidth;
+    final sy = actualHeight / svgHeight;
+
+    // 三个圆点的位置（基于 SVG 坐标）
+    // transform="matrix(0 1 1 0 23.7803 104.544)" 表示圆心在 (23.7803 + r, 104.544 + r)
+    final dot1Center = Offset((23.7803 + 1.422) * sx, (104.544 + 1.422) * sy);
+    final dot2Center = Offset((29.2832 + 1.422) * sx, (104.544 + 1.422) * sy);
+    final dot3Center = Offset((34.7861 + 1.422) * sx, (104.544 + 1.422) * sy);
+    final dotRadius = 1.422 * sx;
+
+    return SizedBox(
+      width: size,
+      height: actualHeight,
+      child: Stack(
+        children: [
+          // SVG 图标（底层）
+          SvgPicture.asset(
+            'assets/icons/NasIcon.svg',
+            width: size,
+            height: actualHeight,
+          ),
+          // 动态颜色的圆点覆盖层
+          Positioned(
+            left: dot1Center.dx - dotRadius,
+            top: dot1Center.dy - dotRadius,
+            child: Container(
+              width: dotRadius * 2,
+              height: dotRadius * 2,
+              decoration: BoxDecoration(
+                color: indicatorColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          Positioned(
+            left: dot2Center.dx - dotRadius,
+            top: dot2Center.dy - dotRadius,
+            child: Container(
+              width: dotRadius * 2,
+              height: dotRadius * 2,
+              decoration: BoxDecoration(
+                color: indicatorColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          Positioned(
+            left: dot3Center.dx - dotRadius,
+            top: dot3Center.dy - dotRadius,
+            child: Container(
+              width: dotRadius * 2,
+              height: dotRadius * 2,
+              decoration: BoxDecoration(
+                color: indicatorColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

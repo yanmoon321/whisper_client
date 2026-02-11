@@ -54,7 +54,17 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
     final authState = ref.watch(authProvider);
 
     return Scaffold(
-      backgroundColor: appColors?.surfaceBackground ?? const Color(0xFFF5F5F7),
+      backgroundColor: const Color(0xFFFFFFFF),
+      // TODO: 测试用悬浮按钮，后续删除
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: 160.h),
+        child: FloatingActionButton(
+          mini: true,
+          onPressed: () => _callNodeDiscovery(context),
+          tooltip: '节点发现测试',
+          child: const Icon(Icons.radar, size: 20),
+        ),
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.symmetric(horizontal: 32.w),
@@ -171,48 +181,48 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
   List<AppToolItem> _buildAppToolItems() {
     return [
       AppToolItem(
-        svgPath: 'assets/icons/file_manager_icon.svg',
+        iconPath: 'assets/application_tool/file_manager.png',
         label: '文件管理',
         onTap: () {},
       ),
       AppToolItem(
-        svgPath: 'assets/icons/download_icon.svg',
+        iconPath: 'assets/application_tool/download.png',
         label: '下载',
         onTap: () =>
             context.push('/transmission', extra: {'initialTabIndex': 0}),
       ),
       AppToolItem(
-        svgPath: 'assets/icons/backup_icon.svg',
+        iconPath: 'assets/application_tool/backup.png',
         label: '备份',
-        onTap: () {},
+        onTap: () => context.push('/backup'),
       ),
       AppToolItem(
-        svgPath: 'assets/icons/album_icon.svg',
+        iconPath: 'assets/application_tool/album.png',
         label: '相册',
         onTap: () {},
       ),
       AppToolItem(
-        svgPath: 'assets/icons/resource_monitor_icon.svg',
+        iconPath: 'assets/application_tool/resource_monitor.png',
         label: '资源管理',
         onTap: () {},
       ),
       AppToolItem(
-        svgPath: 'assets/icons/log_icon.svg',
+        iconPath: 'assets/application_tool/log.png',
         label: '日志',
         onTap: () {},
       ),
       AppToolItem(
-        svgPath: 'assets/icons/recycle_bin_icon.svg',
+        iconPath: 'assets/application_tool/recycle_bin.png',
         label: '回收站',
         onTap: () => context.push('/recycle_bin'),
       ),
       AppToolItem(
-        svgPath: 'assets/icons/media_center_icon.svg',
+        iconPath: 'assets/application_tool/media_center.png',
         label: '影视中心',
         onTap: () {},
       ),
       AppToolItem(
-        svgPath: 'assets/icons/app_store_icon.svg',
+        iconPath: 'assets/application_tool/app_store.png',
         label: '应用中心',
         onTap: () {},
       ),
@@ -314,5 +324,36 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
   void _showRelayPeerIdDialog(BuildContext context, String? peerId) {
     if (peerId == null) return;
     IpAddressDialog.showRelay(context, peerId: peerId);
+  }
+
+  /// 调用节点发现接口（测试用）
+  Future<void> _callNodeDiscovery(BuildContext context) async {
+    try {
+      final api = ref.read(connectionProvider.notifier).api;
+      debugPrint('[UserCenterPage] 调用 nodeDiscovery 接口...');
+      final response = await api.nodeDiscovery();
+      debugPrint('[UserCenterPage] nodeDiscovery 原始响应: ${response.data}');
+
+      // 兼容 Map 和 String 两种响应格式
+      final data = api.jsonOrNull<Map<String, dynamic>>(response);
+      final success = data?['success'] == true;
+      final message = data?['message'] ?? response.data?.toString() ?? '已发送';
+
+      debugPrint(
+        '[UserCenterPage] nodeDiscovery 响应: success=$success, message=$message',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(success ? '节点发现已触发' : message)));
+      }
+    } catch (e) {
+      debugPrint('[UserCenterPage] nodeDiscovery 异常: $e');
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('节点发现异常: $e')));
+      }
+    }
   }
 }

@@ -2074,61 +2074,68 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   /// 满足需求 9.2, 9.4, 9.5, 9.6
   ///
   /// 注意：附件信息已在 addMedia/addMediaList 时上传，发布时直接使用已有的 ids
-  Future<bool> publish() async {
+  ///
+  /// 返回：
+  /// - success: 是否完全成功（保存+广播都成功）
+  /// - saved: 帖子是否已保存到本地（用于判断是否退出页面）
+  /// - message: 提示消息（用于 Toast 显示）
+  Future<({bool success, bool saved, String message})> publish() async {
     // 验证：必须有媒体和标题
     if (!state.canPublish) {
       if (state.title.trim().isEmpty) {
         state = state.copyWith(error: '请输入标题');
-        return false;
+        return (success: false, saved: false, message: '请输入标题');
       }
       if (state.carouselItems.isEmpty) {
         state = state.copyWith(error: '请添加媒体文件');
-        return false;
+        return (success: false, saved: false, message: '请添加媒体文件');
       }
       if (state.carouselItems.any((e) => e.isUploading)) {
         state = state.copyWith(error: '媒体处理中，请稍后');
-        return false;
+        return (success: false, saved: false, message: '媒体处理中，请稍后');
       }
       if (state.carouselItems.any((e) => e.hasUploadError)) {
         state = state.copyWith(error: '有媒体添加失败，请重试或删除');
-        return false;
+        return (success: false, saved: false, message: '有媒体添加失败，请重试或删除');
       }
       if (state.carouselIds.length != state.carouselItems.length) {
         state = state.copyWith(error: '媒体未准备完成，请稍后或点击失败项重试');
-        return false;
+        return (success: false, saved: false, message: '媒体未准备完成，请稍后或点击失败项重试');
       }
       if (state.attachmentItems.any((e) => e.isUploading)) {
         state = state.copyWith(error: '附件处理中，请稍后');
-        return false;
+        return (success: false, saved: false, message: '附件处理中，请稍后');
       }
       if (state.attachmentItems.any((e) => e.hasUploadError)) {
         state = state.copyWith(error: '有附件添加失败，请重试或删除');
-        return false;
+        return (success: false, saved: false, message: '有附件添加失败，请重试或删除');
       }
       if (state.attachmentItems.isNotEmpty &&
           state.attachmentIds.length != state.attachmentItems.length) {
         state = state.copyWith(error: '附件未准备完成，请稍后或点击失败项重试');
-        return false;
+        return (success: false, saved: false, message: '附件未准备完成，请稍后或点击失败项重试');
       }
-      state = state.copyWith(error: '暂不可发布');
-      return false;
+      state = state.copyWith(error: '暂不可操作');
+      return (success: false, saved: false, message: '暂不可操作');
     }
 
     state = state.copyWith(isPublishing: true, clearError: true);
 
     try {
-      // 0. 获取用户名和存储空间 UUID
-      final currentUsername = ref.read(authProvider).username ?? '';
+      // 0. 获取用户名、昵称和存储空间 UUID
+      final authState = ref.read(authProvider);
+      final currentUsername = authState.username ?? '';
+      final currentNickname = authState.nickname ?? '';
       final storageUuid = _resolveStorageUuid();
 
       if (storageUuid.isEmpty) {
         state = state.copyWith(isPublishing: false, error: '无法获取存储空间信息');
-        return false;
+        return (success: false, saved: false, message: '无法获取存储空间信息');
       }
 
       if (currentUsername.isEmpty) {
         state = state.copyWith(isPublishing: false, error: '无法获取用户信息');
-        return false;
+        return (success: false, saved: false, message: '无法获取用户信息');
       }
 
       // 1. 解析内容中的话题标签并获取/创建标签ID
@@ -2168,7 +2175,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
         privilege: state.visibility == PostVisibility.public
             ? 'public'
             : 'private',
-        username: currentUsername,
+        nickname: currentNickname,
         title: state.title,
         storageUuid: storageUuid,
         content: state.content.isNotEmpty ? state.content : null,
@@ -2187,19 +2194,38 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
       );
 
       if (postId == null) {
-        state = state.copyWith(isPublishing: false, error: '发表帖子失败');
-        return false;
+        state = state.copyWith(isPublishing: false, error: '保存帖子失败');
+        return (success: false, saved: false, message: '保存帖子失败');
+      }
+      debugPrint('[PostEditorNotifier] 广播postid 1是: ${postId}');
+
+      // 公开帖子需要广播
+      final isPublic = state.visibility == PostVisibility.public;
+      if (isPublic) {
+        debugPrint('[PostEditorNotifier] 公开帖子，开始广播...');
+        final broadcastResult = await _repository.broadcastPost(postId: postId);
+        debugPrint('[PostEditorNotifier] 广播postid 2是: ${postId}');
+
+        if (!broadcastResult.success) {
+          debugPrint('[PostEditorNotifier] 广播失败: ${broadcastResult.message}');
+          // 广播失败，但帖子已保存到本地，清除草稿并重置状态
+          await clearDraft();
+          state = const PostEditorState();
+          return (success: false, saved: true, message: '发布失败，帖子已保存到本地');
+        }
+        debugPrint('[PostEditorNotifier] 广播成功');
       }
 
-      // 发布成功，清除草稿并重置编辑器状态
+      // 成功，清除草稿并重置编辑器状态
       await clearDraft();
       state = const PostEditorState();
 
-      return true;
+      // 返回不同的成功消息
+      return (success: true, saved: true, message: isPublic ? '发布成功' : '保存成功');
     } catch (e) {
       debugPrint('[PostEditorNotifier] publish error: $e');
-      state = state.copyWith(isPublishing: false, error: '发布失败: $e');
-      return false;
+      state = state.copyWith(isPublishing: false, error: '操作失败: $e');
+      return (success: false, saved: false, message: '操作失败: $e');
     }
   }
 

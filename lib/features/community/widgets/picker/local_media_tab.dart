@@ -598,8 +598,8 @@ class _MixedMediaGridItem extends StatelessWidget {
             child: GestureDetector(
               onTap: (isSelected || canSelect) ? onSelectTap : null,
               child: Container(
-                width: 36.r,
-                height: 36.r,
+                width: 44.r,
+                height: 44.r,
                 decoration: BoxDecoration(
                   color: isSelected
                       ? primaryBlue
@@ -609,7 +609,7 @@ class _MixedMediaGridItem extends StatelessWidget {
                     color: isSelected
                         ? primaryBlue
                         : (!canSelect ? Colors.grey[300]! : borderColor),
-                    width: 2,
+                    width: 1,
                   ),
                 ),
                 child: isSelected && selectionNumber != null
@@ -618,7 +618,7 @@ class _MixedMediaGridItem extends StatelessWidget {
                           '$selectionNumber',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: 20.sp,
+                            fontSize: 22.sp,
                             fontWeight: FontWeight.bold,
                           ),
                         ),

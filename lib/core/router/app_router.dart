@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/auth_provider.dart';
+import '../providers/connection_provider.dart';
 import '../../features/auth/pages/welcome_page.dart';
 import '../../features/auth/pages/ip_login_page.dart';
 import '../../features/auth/pages/device_find.dart';
@@ -14,6 +15,7 @@ import '../../features/files/pages/recycle_bin_page.dart';
 import '../../features/files/pages/create_storage/create_storage_wizard_page.dart';
 import '../../features/media_picker/pages/photo_picker_page.dart';
 import '../../features/media_picker/pages/video_picker_page.dart';
+import '../../features/media_picker/pages/media_upload_picker_page.dart';
 import '../../features/local_file_picker/pages/local_file_picker_page.dart';
 import '../../features/files/pages/transmission_page.dart';
 import '../../features/user_management/pages/user_management_page.dart';
@@ -25,7 +27,9 @@ import '../../features/community/pages/user_profile_page.dart';
 import '../../features/community/pages/post_detail_page.dart';
 import '../../features/community/pages/post_editor_page.dart';
 import '../../features/community/pages/edit_profile_page.dart';
-import '../../features/community/models/post.dart';
+import '../../features/community/pages/community_search_page.dart';
+import '../../features/community/models/post_card_data.dart';
+import '../../features/backup/pages/pages.dart';
 
 /// 全局 Navigator Key（用于 Toast 等全局 Overlay）
 final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
@@ -36,36 +40,52 @@ Page<T> _buildCupertinoPage<T>({required LocalKey key, required Widget child}) {
   return CupertinoPage<T>(key: key, child: child);
 }
 
+/// 用于通知 GoRouter 重新评估 redirect 的 Listenable
+/// 避免 ref.watch 导致整个 GoRouter 重建（重建会重放 initialLocation 的 welcome 动画）
+class _AuthChangeNotifier extends ChangeNotifier {
+  _AuthChangeNotifier(Ref ref) {
+    ref.listen(authProvider, (_, __) => notifyListeners());
+    ref.listen(connectionProvider, (_, __) => notifyListeners());
+  }
+}
+
 // 路由 Provider
 final routerProvider = Provider<GoRouter>((ref) {
-  final isInitialized = ref.watch(
-    authProvider.select((s) => s.isInitialized),
-  );
-  final authStatus = ref.watch(authProvider.select((s) => s.status));
+  final authChangeNotifier = _AuthChangeNotifier(ref);
 
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: '/welcome',
     debugLogDiagnostics: true,
+    refreshListenable: authChangeNotifier,
     redirect: (context, state) {
-      // 0. 如果未初始化完成，强制留在 Welcome 页 (或 Splash 页)
-      if (!isInitialized) {
-        return '/welcome';
-      }
+      final authState = ref.read(authProvider);
+      final connectionState = ref.read(connectionProvider);
+      final isInitialized = authState.isInitialized;
+      final isConnectionInitialized = connectionState.isInitialized;
+      final authStatus = authState.status;
+
+      final isWelcome = state.uri.toString() == '/welcome';
+
+      // 0. Welcome 页不受 redirect 干扰，由页面自身控制导航时机
+      if (isWelcome) return null;
+
+      // 1. 如果未初始化完成，强制留在 Welcome 页
+      // 登录页依赖 ConnectionProvider 恢复 hostHeader，需等待其初始化完成
+      if (!isInitialized || !isConnectionInitialized) return '/welcome';
 
       final isLoggedIn = authStatus == AuthStatus.authenticated;
       final isLoggingIn = state.uri.toString() == '/login';
-      final isWelcome = state.uri.toString() == '/welcome';
       final isDeviceFind = state.uri.toString() == '/device_find';
 
-      // 1. 如果未登录，且不在登录页或欢迎页 -> 重定向到登录页
+      // 2. 如果未登录，且不在登录页 -> 重定向到登录页
       // 允许未登录访问 /device_find
       if (!isLoggedIn && !isLoggingIn && !isDeviceFind) {
         return '/login';
       }
 
-      // 2. 如果已登录，且在登录页或欢迎页 -> 重定向到主页
-      if (isLoggedIn && (isLoggingIn || isWelcome)) {
+      // 3. 如果已登录，且在登录页 -> 重定向到主页
+      if (isLoggedIn && isLoggingIn) {
         return '/main';
       }
 
@@ -77,7 +97,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/welcome',
         builder: (context, state) => const WelcomePage(),
       ),
-      GoRoute(path: '/login', builder: (context, state) => const IPLoginPage()),
+      GoRoute(
+        path: '/login',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          key: state.pageKey,
+          child: const IPLoginPage(),
+          transitionDuration: const Duration(milliseconds: 400),
+          reverseTransitionDuration: const Duration(milliseconds: 300),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            return FadeTransition(opacity: animation, child: child);
+          },
+        ),
+      ),
       GoRoute(
         path: '/device_find',
         builder: (context, state) => const DeviceFindPage(),
@@ -170,6 +201,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/media_picker',
+        pageBuilder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: MediaUploadPickerPage(
+              uploadPath: extra['uploadPath'] as String? ?? '',
+              parentId: extra['parentId'] as int? ?? 0,
+              storageUuid: extra['storageUuid'] as String? ?? '',
+              storageName: extra['storageName'] as String? ?? '',
+            ),
+          );
+        },
+      ),
+      GoRoute(
         path: '/local_file_picker',
         pageBuilder: (context, state) {
           final extra = state.extra as Map<String, dynamic>? ?? {};
@@ -233,10 +279,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/post_detail',
         pageBuilder: (context, state) {
-          final post = state.extra as Post;
+          final extra = state.extra;
+          // 支持所有实现 PostCardData 接口的类型（Post、PublicPost 等）
+          if (extra is PostCardData) {
+            return _buildCupertinoPage(
+              key: state.pageKey,
+              child: PostDetailPage(post: extra),
+            );
+          }
+          // 兜底：返回错误页面
           return _buildCupertinoPage(
             key: state.pageKey,
-            child: PostDetailPage(post: post),
+            child: const Scaffold(body: Center(child: Text('无效的帖子数据'))),
           );
         },
       ),
@@ -253,6 +307,40 @@ final routerProvider = Provider<GoRouter>((ref) {
           key: state.pageKey,
           child: const EditProfilePage(),
         ),
+      ),
+      GoRoute(
+        path: '/community_search',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const CommunitySearchPage(),
+        ),
+      ),
+
+      // 备份模块
+      GoRoute(
+        path: '/backup',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const BackupMainPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/backup/add-folder',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const AddBackupFolderPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/backup/folder/:folderId',
+        pageBuilder: (context, state) {
+          final folderId =
+              int.tryParse(state.pathParameters['folderId'] ?? '') ?? 0;
+          return _buildCupertinoPage(
+            key: state.pageKey,
+            child: BackupFolderDetailPage(folderId: folderId),
+          );
+        },
       ),
     ],
   );

@@ -1,4 +1,4 @@
-import '../models/post.dart';
+import '../models/post_card_data.dart';
 import '../models/post_attachment.dart';
 import '../models/comment.dart';
 
@@ -8,8 +8,8 @@ import '../models/comment.dart';
 /// 使用 copyWith 模式保证不可变性
 /// 满足需求 12.1, 14.1, 15.1, 16.1
 class PostDetailState {
-  /// 帖子数据
-  final Post? post;
+  /// 帖子数据（支持 Post 和 PublicPost）
+  final PostCardData? post;
 
   /// 帖子附件列表
   final List<PostAttachment> attachments;
@@ -89,7 +89,7 @@ class PostDetailState {
 
   /// 创建新实例，使用 copyWith 模式保证不可变性
   PostDetailState copyWith({
-    Post? post,
+    PostCardData? post,
     List<PostAttachment>? attachments,
     List<Comment>? comments,
     bool? isLoading,
@@ -232,7 +232,7 @@ class PostDetailState {
 
   @override
   String toString() {
-    return 'PostDetailState(post: ${post?.id}, attachments: ${attachments.length}, comments: ${comments.length}, isLiked: $isLiked)';
+    return 'PostDetailState(post: ${post?.postId}, attachments: ${attachments.length}, comments: ${comments.length}, isLiked: $isLiked)';
   }
 }
 

@@ -1,3 +1,5 @@
+import '../../files/utils/file_format_utils.dart';
+
 /// 存储空间分配数据模型
 class StorageAllocation {
   /// 存储空间 ID
@@ -33,27 +35,15 @@ class StorageAllocation {
   /// 获取配额显示文本
   String get quotaDisplayText {
     if (isUnlimited) return '无限制';
-    return _formatBytes(quotaBytes!);
+    return FileFormatUtils.formatBytes(quotaBytes);
   }
 
   /// 获取总容量显示文本
-  String get totalCapacityDisplayText => _formatBytes(totalCapacityBytes);
+  String get totalCapacityDisplayText =>
+      FileFormatUtils.formatBytes(totalCapacityBytes);
 
   /// 获取已使用空间显示文本
-  String get usedDisplayText => _formatBytes(usedBytes);
-
-  /// 格式化字节数
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (bytes < 1024 * 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024 * 1024)).toStringAsFixed(1)} TB';
-  }
+  String get usedDisplayText => FileFormatUtils.formatBytes(usedBytes);
 
   /// 从 JSON 创建 StorageAllocation
   factory StorageAllocation.fromJson(Map<String, dynamic> json) {
