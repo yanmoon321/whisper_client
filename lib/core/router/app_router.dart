@@ -280,13 +280,31 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/post_detail',
         pageBuilder: (context, state) {
           final extra = state.extra;
-          // 支持所有实现 PostCardData 接口的类型（Post、PublicPost 等）
+
+          // 支持两种传参方式：
+          // 1) 直接传 PostCardData（社区首页等入口）
+          // 2) 传 Map：{post: PostCardData, ownerUsername: String?}
+          //    用于个人主页注入“当前主页归属者”上下文，详情页据此判断是否展示关注按钮。
+          PostCardData? post;
+          String? ownerUsername;
+
           if (extra is PostCardData) {
+            post = extra;
+          } else if (extra is Map<String, dynamic>) {
+            final mappedPost = extra['post'];
+            if (mappedPost is PostCardData) {
+              post = mappedPost;
+              ownerUsername = extra['ownerUsername'] as String?;
+            }
+          }
+
+          if (post != null) {
             return _buildCupertinoPage(
               key: state.pageKey,
-              child: PostDetailPage(post: extra),
+              child: PostDetailPage(post: post, ownerUsername: ownerUsername),
             );
           }
+
           // 兜底：返回错误页面
           return _buildCupertinoPage(
             key: state.pageKey,
@@ -345,3 +363,4 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+

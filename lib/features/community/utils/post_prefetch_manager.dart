@@ -143,16 +143,18 @@ class PostPrefetchManager {
   /// 构建缓存 key
   String? _buildCacheKey(Post post) {
     final uuid = post.storageUuid;
+    final username = post.authorUsername;
     if (post.coverImage.isEmpty ||
         uuid == null ||
         uuid.isEmpty ||
-        post.postUsername.isEmpty) {
+        username == null ||
+        username.isEmpty) {
       return null;
     }
 
     return NasPathUtils.buildKey(
       storageUuid: uuid,
-      username: post.postUsername,
+      username: username,
       path: post.coverImage,
     );
   }

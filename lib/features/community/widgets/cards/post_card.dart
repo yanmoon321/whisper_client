@@ -126,12 +126,14 @@ class _PostCardState extends ConsumerState<PostCard> {
   void _prefetchOriginalImage() {
     final uuid = widget.data.postStorageUuid;
     final coverPath = widget.data.postCoverImagePath;
+    final username = widget.data.postAuthorUsername;
     if (uuid == null || uuid.isEmpty || coverPath == null) return;
+    if (username == null || username.isEmpty) return;
 
     // 构建缓存 key（与 NasCachedImage 保持一致）
     final cacheKey = NasPathUtils.buildKey(
       storageUuid: uuid,
-      username: widget.data.postAuthorName,
+      username: username,
       path: coverPath,
     );
 
@@ -252,13 +254,17 @@ class _PostCardState extends ConsumerState<PostCard> {
   Widget _buildLocalPostCover(Color placeholderColor, AppColors? appColors) {
     final uuid = widget.data.postStorageUuid;
     final coverPath = widget.data.postCoverImagePath;
+    final username = widget.data.postAuthorUsername;
     if (uuid == null || coverPath == null) {
+      return Container(color: placeholderColor);
+    }
+    if (username == null || username.isEmpty) {
       return Container(color: placeholderColor);
     }
 
     return NasCachedImage(
       storageUuid: uuid,
-      postUsername: widget.data.postAuthorName,
+      postUsername: username,
       path: coverPath,
       thumbnail: true,
       fit: BoxFit.cover,
@@ -450,8 +456,11 @@ class _PostCardState extends ConsumerState<PostCard> {
       final authAvatarPath = ref.watch(
         authProvider.select((s) => s.avatarPath),
       );
+      final identityUsername = widget.data.postAuthorUsername;
       final isMe =
-          authUsername != null && authUsername == widget.data.postAuthorName;
+          authUsername != null &&
+          identityUsername != null &&
+          authUsername == identityUsername;
       if (isMe) {
         resolvedAvatar = authAvatarPath;
         resolvedName = (authNickname?.trim().isNotEmpty == true)

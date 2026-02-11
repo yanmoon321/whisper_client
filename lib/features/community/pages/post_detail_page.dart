@@ -29,7 +29,18 @@ import '../widgets/detail/fullscreen_image_viewer.dart';
 class PostDetailPage extends ConsumerStatefulWidget {
   final PostCardData post;
 
-  const PostDetailPage({super.key, required this.post});
+  /// 路由注入的主页归属用户名（可选）。
+  ///
+  /// 说明：当前后端帖子结构未稳定提供统一作者身份字段，
+  /// 这里先通过路由上下文传递“从哪个主页进入详情页”的信息，
+  /// 避免在查看自己的帖子时误显示关注按钮。
+  final String? ownerUsername;
+
+  const PostDetailPage({
+    super.key,
+    required this.post,
+    this.ownerUsername,
+  });
 
   @override
   ConsumerState<PostDetailPage> createState() => _PostDetailPageState();
@@ -114,9 +125,18 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     final currentUsername = ref.watch(authProvider).username;
     final currentNickname = ref.watch(authProvider).nickname;
     final currentAvatarPath = ref.watch(authProvider).avatarPath;
-    // 判断是否是当前用户发布的帖子
+    final authorUsername = post.postAuthorUsername;
+    final routeOwnerUsername = widget.ownerUsername?.trim();
+
+    // 判断是否是当前用户发布的帖子：
+    // 优先使用路由注入的 ownerUsername（个人主页入口更可靠）；
+    // 其他入口（如公共社区）再回退到帖子内作者字段。
     final isOwnPost =
-        currentUsername != null && currentUsername == post.postAuthorName;
+        (routeOwnerUsername != null && routeOwnerUsername.isNotEmpty)
+        ? (currentUsername != null && currentUsername == routeOwnerUsername)
+        : (currentUsername != null &&
+              authorUsername != null &&
+              currentUsername == authorUsername);
     final resolvedAvatar = isOwnPost
         ? currentAvatarPath
         : post.postAuthorAvatar;
@@ -143,7 +163,8 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       ),
       titleSpacing: 0,
       title: GestureDetector(
-        onTap: () => _navigateToUserProfile(post.postAuthorName),
+        // 仅在有稳定 username 时允许跳转，避免公共帖子按昵称跳到错误主页。
+        onTap: () => _navigateToUserProfile(post.postAuthorUsername),
         behavior: HitTestBehavior.opaque,
         child: Row(
           children: [
@@ -166,19 +187,18 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
         ),
       ),
       actions: [
-        // 关注按钮
-        _buildFollowButton(appColors),
-        // 公共帖子不显示更多操作按钮（无法删除）
-        if (!post.isPublicPost)
-          IconButton(
-            icon: Icon(
-              Icons.more_horiz,
-              color: appColors?.iconColor,
-              size: 44.r,
-            ),
-            onPressed: () =>
-                _showMoreActions(context, post, isOwnPost, appColors),
+        // 自己的帖子不显示关注按钮；仅他人帖子显示。
+        if (!isOwnPost) _buildFollowButton(appColors),
+        // 公共/本地帖子都显示“更多”，删除项在弹窗内按权限控制。
+        IconButton(
+          icon: Icon(
+            Icons.more_horiz,
+            color: appColors?.iconColor,
+            size: 44.r,
           ),
+          onPressed: () =>
+              _showMoreActions(context, post, isOwnPost, appColors),
+        ),
       ],
     );
   }
@@ -319,7 +339,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
               height: mediaHeight,
               child: MediaCarousel(
                 items: carousels,
-                postUsername: post.postAuthorName,
+                postUsername: post.postAuthorUsername ?? '',
                 storageUuid: post.postStorageUuid,
                 currentIndex: mediaState.currentIndex,
                 showIndicator: false,
@@ -560,7 +580,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
       FullscreenImageViewer.show(
         context,
         images: images,
-        postUsername: post.postAuthorName,
+        postUsername: post.postAuthorUsername ?? '',
         storageUuid: post.postStorageUuid,
         initialIndex: imageIndex >= 0 ? imageIndex : 0,
       );
@@ -818,7 +838,13 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
   }
 
   /// 导航到用户主页
-  void _navigateToUserProfile(String username) {
+  void _navigateToUserProfile(String? username) {
+    if (username == null || username.trim().isEmpty) {
+      AppToast.info('暂不支持查看该作者主页');
+      return;
+    }
     context.push('/user_profile/$username');
   }
 }
+
+

@@ -267,7 +267,8 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
               onTap: () => _navigateToPostDetail(item),
               onLikeTap: () =>
                   ref.read(communityProvider.notifier).toggleLike(item.postId),
-              onAuthorTap: () => _navigateToUserProfile(item.postAuthorName),
+              // 仅用稳定 username 跳转主页，避免公共帖子按展示名跳错。
+              onAuthorTap: () => _navigateToUserProfile(item.postAuthorUsername),
             );
           }
           if (item is GroupCard) {
@@ -400,7 +401,10 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   /// 导航到用户个人主页
   /// 满足需求 1.3
   void _navigateToUserProfile(String? username) {
-    if (username == null || username.isEmpty) return;
+    if (username == null || username.trim().isEmpty) {
+      AppToast.info('暂不支持查看该作者主页');
+      return;
+    }
     context.push('/user_profile/$username');
   }
 
@@ -444,3 +448,4 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
     debugPrint('Navigate to create group');
   }
 }
+

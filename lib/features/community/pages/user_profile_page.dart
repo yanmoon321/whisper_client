@@ -680,11 +680,18 @@ class _ProfileContent extends ConsumerWidget {
                       return PostCard(
                         key: ValueKey<String>('user_profile_post_${post.id}'),
                         data: post,
-                        onTap: () => context.push('/post_detail', extra: post),
+                        onTap: () => context.push(
+                          '/post_detail',
+                          // 个人主页进入详情时注入 ownerUsername，
+                          // 让详情页明确知道当前是“从谁的主页进入”，用于隐藏自己的关注按钮。
+                          extra: {'post': post, 'ownerUsername': username},
+                        ),
                         onLikeTap: () {},
                         onAuthorTap: () {
-                          if (post.postUsername == username) return;
-                          context.push('/user_profile/${post.postUsername}');
+                          final targetUser =
+                              post.postAuthorUsername ?? username;
+                          if (targetUser == username) return;
+                          context.push('/user_profile/$targetUser');
                         },
                       );
                     },
@@ -933,3 +940,4 @@ class _ProfileContent extends ConsumerWidget {
     );
   }
 }
+

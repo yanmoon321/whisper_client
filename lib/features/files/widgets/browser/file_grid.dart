@@ -141,7 +141,7 @@ class _FileGridItem extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(height: 8.h),
+        SizedBox(height: 4.h),
         Text(
           item.name,
           maxLines: 1,
@@ -158,7 +158,7 @@ class _FileGridItem extends StatelessWidget {
   }
 
   Widget _buildFolderIcon() {
-    final size = 130.r;
+    final size = 150.r;
     return AppFolderIcon(size: size);
   }
 

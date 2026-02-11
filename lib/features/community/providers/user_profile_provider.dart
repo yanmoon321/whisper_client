@@ -315,8 +315,12 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
       );
 
       if (response.success) {
+        final normalizedPosts = response.posts
+            .map((post) => post.copyWith(authorUsername: _currentUserId))
+            .toList();
+
         state = state.copyWith(
-          posts: response.posts,
+          posts: normalizedPosts,
           isLoadingPosts: false,
           hasMorePosts: response.posts.length >= _pageSize,
           currentPage: 1,
@@ -371,7 +375,10 @@ class UserProfileNotifier extends Notifier<UserProfileState> {
       );
 
       if (response.success) {
-        final newPosts = [...state.posts, ...response.posts];
+        final normalizedNewPosts = response.posts
+            .map((post) => post.copyWith(authorUsername: _currentUserId))
+            .toList();
+        final newPosts = [...state.posts, ...normalizedNewPosts];
         state = state.copyWith(
           posts: newPosts,
           isLoadingMorePosts: false,

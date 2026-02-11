@@ -86,7 +86,12 @@ class PostAttachmentBrief {
 /// 帖子模型 - 匹配后端API返回格式
 class Post implements PostCardData {
   final String id;
+
+  /// 作者显示名（后端字段：nickname）
   final String postUsername;
+
+  /// 作者身份用户名（仅用于内部路径拼接/身份判断，不用于展示）
+  final String? authorUsername;
 
   /// 用户 UUID
   final String? postUserUuid;
@@ -126,6 +131,7 @@ class Post implements PostCardData {
   const Post({
     required this.id,
     required this.postUsername,
+    this.authorUsername,
     required this.createdAt,
     this.postUserUuid,
     this.updatedAt,
@@ -162,9 +168,15 @@ class Post implements PostCardData {
   }
 
   factory Post.fromJson(Map<String, dynamic> json) {
+    final nickname = json['nickname']?.toString().trim() ?? '';
+    if (nickname.isEmpty) {
+      throw const FormatException('getPosts item missing nickname');
+    }
+
     return Post(
       id: json['id']?.toString() ?? '',
-      postUsername: json['post_username']?.toString() ?? '',
+      postUsername: nickname,
+      authorUsername: json['username']?.toString(),
       postUserUuid: json['post_user_uuid']?.toString(),
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
@@ -237,7 +249,8 @@ class Post implements PostCardData {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
-      'post_username': postUsername,
+      'nickname': postUsername,
+      'username': authorUsername,
       'post_user_uuid': postUserUuid,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt?.toIso8601String(),
@@ -266,6 +279,7 @@ class Post implements PostCardData {
   Post copyWith({
     String? id,
     String? postUsername,
+    String? authorUsername,
     String? postUserUuid,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -292,6 +306,7 @@ class Post implements PostCardData {
     return Post(
       id: id ?? this.id,
       postUsername: postUsername ?? this.postUsername,
+      authorUsername: authorUsername ?? this.authorUsername,
       postUserUuid: postUserUuid ?? this.postUserUuid,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -343,6 +358,9 @@ class Post implements PostCardData {
   String get postAuthorName => postUsername;
 
   @override
+  String? get postAuthorUsername => authorUsername;
+
+  @override
   String? get postCoverImagePath => coverImage.isNotEmpty ? coverImage : null;
 
   @override
@@ -379,8 +397,7 @@ class Post implements PostCardData {
   bool get hasCoverImage =>
       coverImage.isNotEmpty &&
       storageUuid != null &&
-      storageUuid!.isNotEmpty &&
-      postUsername.isNotEmpty;
+      storageUuid!.isNotEmpty;
 
   // ==================== 详情页所需字段 ====================
 

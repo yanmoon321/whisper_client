@@ -225,6 +225,9 @@ class PublicPost implements PostCardData {
   String get postAuthorName => author;
 
   @override
+  String? get postAuthorUsername => null;
+
+  @override
   String? get postCoverImagePath => coverImagePath;
 
   @override

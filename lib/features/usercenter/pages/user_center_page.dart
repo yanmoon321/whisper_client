@@ -17,7 +17,6 @@ import '../widgets/quick_actions.dart';
 import '../widgets/resource_monitor.dart';
 import '../widgets/settings_drawer.dart';
 import '../widgets/theme_settings_sheet.dart';
-import '../widgets/user_header.dart';
 
 /// 用户中心主页面
 ///
@@ -51,7 +50,6 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
     final connectionState = ref.watch(connectionProvider);
-    final authState = ref.watch(authProvider);
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFFFFF),
@@ -72,11 +70,20 @@ class _UserCenterPageState extends ConsumerState<UserCenterPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(height: 20.h),
-              // 顶部用户信息区域
-              UserHeader(
-                avatarUrl: null,
-                username: authState.username ?? '未登录',
-                onMenuTap: () => _showSettingsMenu(context),
+              // 顶部菜单区域（移除头像和用户名，仅保留菜单入口）
+              Row(
+                children: [
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => _showSettingsMenu(context),
+                    icon: Icon(
+                      Icons.menu,
+                      size: 48.w,
+                      color:
+                          appColors?.defaultTextColor ?? const Color(0xFF1F2329),
+                    ),
+                  ),
+                ],
               ),
               SizedBox(height: 40.h),
               // 设备信息卡片

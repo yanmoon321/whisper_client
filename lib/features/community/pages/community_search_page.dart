@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_svg/svg.dart' show SvgPicture;
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/services/toast/app_toast.dart';
 import '../models/post_card_data.dart';
 import '../providers/community_search_provider.dart';
 import '../widgets/cards/post_card.dart';
@@ -98,7 +100,15 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
               child: Row(
                 children: [
                   SizedBox(width: 28.w),
-                  Icon(Icons.search, size: 40.r, color: colors.searchIconColor),
+                  SvgPicture.asset(
+                    'assets/icons/search_icon.svg',
+                    width: 40.r,
+                    height: 40.r,
+                    colorFilter: ColorFilter.mode(
+                      colors.searchIconColor ?? colors.hintText ?? Colors.grey,
+                      BlendMode.srcIn,
+                    ),
+                  ),
                   SizedBox(width: 16.w),
                   Expanded(
                     child: TextField(
@@ -110,6 +120,7 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
                         fontSize: 28.sp,
                         color: colors.defaultTextColor,
                       ),
+                      textAlignVertical: TextAlignVertical.center,
                       decoration: InputDecoration(
                         hintText: '搜索帖子',
                         hintStyle: TextStyle(
@@ -117,7 +128,8 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
                           color: colors.hintText,
                         ),
                         border: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(vertical: 20.h),
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
                       ),
                       onChanged: (_) => setState(() {}),
                     ),
@@ -259,9 +271,18 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
           data: post,
           onTap: () =>
               context.push('/post_detail', extra: post as PostCardData),
-          onAuthorTap: () => context.push('/user_profile/${post.author}'),
+          // 与社区首页/详情页保持一致：仅用稳定 username 跳转作者主页。
+          onAuthorTap: () => _navigateToUserProfile(post.postAuthorUsername),
         );
       },
     );
+  }
+
+  void _navigateToUserProfile(String? username) {
+    if (username == null || username.trim().isEmpty) {
+      AppToast.info('暂不支持查看该作者主页');
+      return;
+    }
+    context.push('/user_profile/$username');
   }
 }

@@ -14,6 +14,12 @@ abstract class PostCardData {
   /// 作者用户名
   String get postAuthorName;
 
+  /// 作者身份用户名（用于路径拼接/权限判断）
+  ///
+  /// 本地帖子：应为真实 username（可与显示 nickname 不同）
+  /// 公共帖子：通常为 null
+  String? get postAuthorUsername;
+
   /// 封面图完整下载路径（用于构建缓存 key）
   /// 本地帖子: storageUuid/username/path
   /// 公共帖子: /home/wxbnas/runtime/localPath/imagename
