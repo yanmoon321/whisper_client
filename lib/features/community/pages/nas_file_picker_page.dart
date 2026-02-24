@@ -529,7 +529,11 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
                   width: double.infinity,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    color: isSelected ? selectedBgColor : normalBgColor,
+                    color: isSelected
+                        ? selectedBgColor
+                        : (node.isDirectory
+                              ? Colors.transparent
+                              : normalBgColor),
                     borderRadius: BorderRadius.circular(32.r),
                     border: isSelected
                         ? Border.all(color: primaryBlue, width: 2)
@@ -583,7 +587,9 @@ class _NasFilePickerPageState extends ConsumerState<NasFilePickerPage> {
         margin: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h),
         padding: EdgeInsets.all(16.w),
         decoration: BoxDecoration(
-          color: isSelected ? selectedBgColor : normalBgColor,
+          color: isSelected
+              ? selectedBgColor
+              : (node.isDirectory ? Colors.transparent : normalBgColor),
           borderRadius: BorderRadius.circular(16.r),
           border: isSelected ? Border.all(color: primaryBlue, width: 2) : null,
         ),

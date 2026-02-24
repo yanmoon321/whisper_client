@@ -81,12 +81,14 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
   /// 设置标题
   /// 满足需求 7.1
   void setTitle(String title) {
+    if (state.title == title) return;
     state = state.copyWith(title: title, hasUnsavedChanges: true);
   }
 
   /// 设置内容
   /// 满足需求 7.1
   void setContent(String content) {
+    if (state.content == content) return;
     state = state.copyWith(content: content, hasUnsavedChanges: true);
   }
 
@@ -1824,6 +1826,7 @@ class PostEditorNotifier extends Notifier<PostEditorState> {
 
   /// 更新光标位置
   void updateCursorPosition(int position) {
+    if (state.cursorPosition == position) return;
     state = state.copyWith(cursorPosition: position);
   }
 

@@ -28,7 +28,9 @@ class FileToolbar extends StatelessWidget {
             // 单个切换按钮：显示当前模式的图标，点击切换到另一模式
             _modeButton(
               context,
-              icon: isGridMode ? Icons.view_list : Icons.grid_view,
+              icon: isGridMode
+                  ? Icons.grid_on_rounded
+                  : Icons.format_list_bulleted_rounded,
               selected: true,
               onTap: () => onModeChange(!isGridMode),
             ),
@@ -66,12 +68,13 @@ class FileToolbar extends StatelessWidget {
     required bool selected,
     required VoidCallback? onTap,
   }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12.r),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Container(
-        width: 64.w,
-        height: 64.h,
+        // 扩大点击热区，降低“点多次才触发”的概率
+        width: 80.w,
+        height: 80.h,
         decoration: BoxDecoration(
           // color: selected ? const Color(0xFFEAEFF6) : const Color(0xFFF2F3F5),
           borderRadius: BorderRadius.circular(12.r),

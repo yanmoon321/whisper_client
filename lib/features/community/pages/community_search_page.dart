@@ -5,6 +5,7 @@ import 'package:flutter_svg/svg.dart' show SvgPicture;
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/providers/auth_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../models/post_card_data.dart';
@@ -94,7 +95,7 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
                 borderRadius: BorderRadius.circular(40.r),
                 border: Border.all(
                   color: colors.searchBoxBorder ?? Colors.transparent,
-                  width: 0.5,
+                  width: 1,
                 ),
               ),
               child: Row(
@@ -280,7 +281,16 @@ class _CommunitySearchPageState extends ConsumerState<CommunitySearchPage> {
 
   void _navigateToUserProfile(String? username) {
     if (username == null || username.trim().isEmpty) {
-      AppToast.info('暂不支持查看该作者主页');
+      AppToast.info('暂不支持查看其他用户主页');
+      return;
+    }
+    final currentUsername = ref.read(authProvider).username;
+    if (currentUsername == null || currentUsername.trim().isEmpty) {
+      AppToast.info('暂不支持查看其他用户主页');
+      return;
+    }
+    if (username != currentUsername) {
+      AppToast.info('暂不支持查看其他用户主页');
       return;
     }
     context.push('/user_profile/$username');

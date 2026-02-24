@@ -20,6 +20,9 @@ class FileList extends StatelessWidget {
   final VoidCallback? onSelectionModeExit;
   final ValueChanged<FileNode>? onLongPress;
   final ValueChanged<FileNode>? onMoreTap; // 三个点菜单回调
+  final bool shrinkWrap;
+  final ScrollPhysics? physics;
+  final EdgeInsetsGeometry? padding;
 
   const FileList({
     super.key,
@@ -31,6 +34,9 @@ class FileList extends StatelessWidget {
     this.onSelectionModeExit,
     this.onLongPress,
     this.onMoreTap,
+    this.shrinkWrap = false,
+    this.physics,
+    this.padding,
   });
 
   @override
@@ -41,10 +47,13 @@ class FileList extends StatelessWidget {
     final textColor = appColors?.defaultTextColor ?? const Color(0xFF1D2129);
     // 底部留白，避免被悬浮导航栏遮挡
     final bottomPadding = 150.h + MediaQuery.of(context).viewPadding.bottom;
+    final resolvedPadding = padding ?? EdgeInsets.only(bottom: bottomPadding);
 
     return ListView.builder(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.only(bottom: bottomPadding),
+      physics: physics ?? const ClampingScrollPhysics(),
+      shrinkWrap: shrinkWrap,
+      padding: resolvedPadding,
       itemCount: files.length,
       itemBuilder: (context, index) {
         final item = files[index];
@@ -70,7 +79,7 @@ class FileList extends StatelessWidget {
               child: Row(
                 children: [
                   // 左侧图标
-                  _buildIcon(item),
+                  _buildIcon(item, appColors),
                   SizedBox(width: 20.w),
                   // 中间文件信息
                   Expanded(
@@ -136,10 +145,13 @@ class FileList extends StatelessWidget {
   }
 
   /// 构建文件/文件夹图标
-  Widget _buildIcon(FileNode item) {
+  Widget _buildIcon(FileNode item, AppColors? appColors) {
     if (item.isDirectory) {
-      final size = 70.r;
-      return AppFolderIcon(size: size);
+      return SizedBox(
+        width: 72.w,
+        height: 60.h,
+        child: Center(child: AppFolderIcon(size: 48.r)),
+      );
     }
 
     if (item.type == FileType.image) {
@@ -159,7 +171,6 @@ class FileList extends StatelessWidget {
       );
     }
 
-    // 使用共享工具类获取文件图标
     return SizedBox(
       width: 72.w,
       height: 60.h,

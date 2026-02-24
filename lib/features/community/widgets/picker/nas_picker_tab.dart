@@ -511,7 +511,7 @@ class _NasPickerTabState extends ConsumerState<NasPickerTab>
               width: 80.r,
               height: 80.r,
               decoration: BoxDecoration(
-                color: iconBg,
+                color: node.isDirectory ? Colors.transparent : iconBg,
                 borderRadius: BorderRadius.circular(8.r),
               ),
               child: Center(

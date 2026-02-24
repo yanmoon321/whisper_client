@@ -1,14 +1,5 @@
 import 'package:dio/dio.dart';
 
-/// 错误类型枚举
-enum ErrorType {
-  /// 简单错误 - 只显示 Toast
-  simple,
-
-  /// 复杂错误 - 显示详情弹窗
-  complex,
-}
-
 /// 错误分类
 enum ErrorCategory {
   network, // 网络层错误
@@ -21,9 +12,6 @@ enum ErrorCategory {
 
 /// 应用错误模型
 class AppError {
-  /// 错误类型（简单/复杂）
-  final ErrorType type;
-
   /// 错误分类
   final ErrorCategory category;
 
@@ -43,7 +31,6 @@ class AppError {
   final bool shouldAutoReconnect;
 
   const AppError({
-    required this.type,
     required this.category,
     required this.message,
     this.suggestions,
@@ -55,7 +42,6 @@ class AppError {
   /// 简单错误工厂方法
   factory AppError.simple(String message, {ErrorCategory? category}) {
     return AppError(
-      type: ErrorType.simple,
       category: category ?? ErrorCategory.business,
       message: message,
     );
@@ -71,7 +57,6 @@ class AppError {
     bool shouldAutoReconnect = false,
   }) {
     return AppError(
-      type: ErrorType.complex,
       category: category,
       message: message,
       suggestions: suggestions,
@@ -109,7 +94,7 @@ class AppErrorClassifier {
       return AppError.complex(
         message: '连接已断开',
         category: ErrorCategory.p2p,
-        suggestions: ['设备已开机', '网络连接正常', '稍后重试'],
+        suggestions: ['确认 NAS 已开机', '检查当前网络连接', '稍后重试'],
         technicalDetail: _extractDetail(error, 'no reservation'),
         canRetry: true,
         shouldAutoReconnect: true,
@@ -120,9 +105,9 @@ class AppErrorClassifier {
     if (errorStr.contains('no good addresses') ||
         errorStr.contains('no active dial')) {
       return AppError.complex(
-        message: '无法找到 NAS 设备',
+        message: '无法连接到 NAS',
         category: ErrorCategory.p2p,
-        suggestions: ['设备已开机并联网', '设备与手机在同一网络', 'NAS 服务正常运行'],
+        suggestions: ['确认 NAS 已开机并联网', '确认手机与 NAS 网络可达', '稍后重试'],
         technicalDetail: _extractDetail(error, 'no good addresses'),
         canRetry: true,
         shouldAutoReconnect: true,
@@ -134,7 +119,7 @@ class AppErrorClassifier {
       return AppError.complex(
         message: 'NAS 版本不兼容',
         category: ErrorCategory.p2p,
-        suggestions: ['更新 NAS 固件到最新版本', '更新 App 到最新版本'],
+        suggestions: ['更新 NAS 到兼容版本', '更新 App 到最新版本'],
         technicalDetail: _extractDetail(error, 'protocol not supported'),
         canRetry: false,
       );
@@ -176,9 +161,9 @@ class AppErrorClassifier {
         errorStr.contains('connection refused') ||
         errorStr.contains('network is unreachable')) {
       return AppError.complex(
-        message: '网络连接失败',
+        message: '网络连接不可用',
         category: ErrorCategory.network,
-        suggestions: ['检查 WiFi 或移动数据是否开启', '检查网络信号强度', '尝试切换网络'],
+        suggestions: ['检查 WiFi 或移动数据', '确认网络稳定后重试'],
         technicalDetail: _extractDetail(error, 'network error'),
         canRetry: true,
       );
@@ -191,7 +176,7 @@ class AppErrorClassifier {
     return AppError.complex(
       message: '操作失败',
       category: ErrorCategory.system,
-      suggestions: ['稍后重试', '如问题持续，请联系客服'],
+      suggestions: ['稍后重试', '重启应用后重试'],
       technicalDetail: error.toString(),
       canRetry: true,
     );
@@ -216,18 +201,18 @@ class AppErrorClassifier {
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
         return AppError.complex(
-          message: '连接超时',
+          message: '连接超时，请重试',
           category: ErrorCategory.network,
-          suggestions: ['检查网络连接', 'NAS 设备可能响应较慢', '稍后重试'],
+          suggestions: ['检查网络连接', '确认 NAS 状态正常', '稍后重试'],
           technicalDetail: 'timeout: ${error.type.name}',
           canRetry: true,
         );
 
       case DioExceptionType.connectionError:
         return AppError.complex(
-          message: '无法连接到服务器',
+          message: '无法连接到 NAS',
           category: ErrorCategory.network,
-          suggestions: ['检查网络连接', '确认 NAS 设备已开机', '检查防火墙设置'],
+          suggestions: ['检查网络连接', '确认 NAS 已开机并联网', '稍后重试'],
           technicalDetail: error.message,
           canRetry: true,
           shouldAutoReconnect: true,
@@ -241,7 +226,7 @@ class AppErrorClassifier {
 
       default:
         return AppError.complex(
-          message: '网络请求失败',
+          message: '请求失败，请稍后重试',
           category: ErrorCategory.network,
           suggestions: ['检查网络连接', '稍后重试'],
           technicalDetail: error.message,
@@ -298,7 +283,7 @@ class AppErrorClassifier {
         return AppError.complex(
           message: 'NAS 服务异常',
           category: ErrorCategory.api,
-          suggestions: ['NAS 服务可能正在重启', '稍后重试', '检查 NAS 运行状态'],
+          suggestions: ['NAS 可能暂时不可用', '稍后重试', '确认 NAS 运行状态'],
           technicalDetail: 'HTTP $statusCode',
           canRetry: true,
         );

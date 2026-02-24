@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:go_router/go_router.dart';
 import 'package:whisper_client/features/files/widgets/detail/file_fullscreen_image_viewer.dart';
 import '../../../core/theme/app_colors.dart';
@@ -53,17 +54,7 @@ class FolderBrowserPage extends ConsumerStatefulWidget {
 
   /// 供根页使用的滑动入场路由
   static PageRoute<T> slideRoute<T>(Widget page) {
-    return PageRouteBuilder<T>(
-      transitionDuration: const Duration(milliseconds: 280),
-      pageBuilder: (context, animation, secondaryAnimation) => page,
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        final tween = Tween<Offset>(
-          begin: const Offset(1, 0),
-          end: Offset.zero,
-        ).chain(CurveTween(curve: Curves.fastOutSlowIn));
-        return SlideTransition(position: animation.drive(tween), child: child);
-      },
-    );
+    return CupertinoPageRoute<T>(builder: (context) => page);
   }
 }
 

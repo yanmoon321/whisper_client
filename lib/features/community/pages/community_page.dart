@@ -402,7 +402,16 @@ class _CommunityPageState extends ConsumerState<CommunityPage>
   /// 满足需求 1.3
   void _navigateToUserProfile(String? username) {
     if (username == null || username.trim().isEmpty) {
-      AppToast.info('暂不支持查看该作者主页');
+      AppToast.info('暂不支持查看其他用户主页');
+      return;
+    }
+    final currentUsername = ref.read(authProvider).username;
+    if (currentUsername == null || currentUsername.trim().isEmpty) {
+      AppToast.info('暂不支持查看其他用户主页');
+      return;
+    }
+    if (username != currentUsername) {
+      AppToast.info('暂不支持查看其他用户主页');
       return;
     }
     context.push('/user_profile/$username');

@@ -182,13 +182,9 @@ class _LocalFileListItem extends StatelessWidget {
     final iconBg = appColors?.cardBackground ?? const Color(0xFFF5F5F7);
 
     if (file.isDirectory) {
-      return Container(
+      return SizedBox(
         width: 80.r,
         height: 80.r,
-        decoration: BoxDecoration(
-          color: iconBg,
-          borderRadius: BorderRadius.circular(8.r),
-        ),
         child: Center(child: AppFolderIcon(size: 48.r)),
       );
     }

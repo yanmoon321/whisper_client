@@ -24,22 +24,26 @@ class FileControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: SortSelector(
-            config: sortConfig ?? const SortConfig(),
-            onChanged: onSortChanged ?? (_) {},
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) {},
+      child: Row(
+        children: [
+          Expanded(
+            child: SortSelector(
+              config: sortConfig ?? const SortConfig(),
+              onChanged: onSortChanged ?? (_) {},
+            ),
           ),
-        ),
-        FileToolbar(
-          isGridMode: isGridMode,
-          onModeChange: onModeChange,
-          isSelectionMode: isSelectionMode,
-          canSelect: canSelect,
-          onSelectTap: onSelectTap,
-        ),
-      ],
+          FileToolbar(
+            isGridMode: isGridMode,
+            onModeChange: onModeChange,
+            isSelectionMode: isSelectionMode,
+            canSelect: canSelect,
+            onSelectTap: onSelectTap,
+          ),
+        ],
+      ),
     );
   }
 }

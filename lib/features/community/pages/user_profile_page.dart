@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import '../../../core/providers/connection_provider.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/toast/app_toast.dart';
 import '../../../core/theme/app_colors.dart';
 import '../models/post.dart';
 import '../providers/user_profile_provider.dart';
@@ -63,6 +64,7 @@ class UserProfilePage extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appColors = AppColors.of(context);
+    final currentUsername = ref.watch(authProvider.select((s) => s.username));
 
     final scrollController = useScrollController();
     final appBarOpacity = useValueNotifier<double>(0.0);
@@ -621,6 +623,7 @@ class _ProfileContent extends ConsumerWidget {
       userProfileProvider.select((s) => s.isLoadingPosts),
     );
     final posts = ref.watch(userProfileProvider.select((s) => s.posts));
+    final currentUsername = ref.watch(authProvider.select((s) => s.username));
 
     // 加载中状态（首次加载）
     if (isLoading && !hasProfile) {
@@ -643,7 +646,12 @@ class _ProfileContent extends ConsumerWidget {
     }
 
     // 帖子列表
-    return _buildPostGrid(context, posts, tab: tab);
+    return _buildPostGrid(
+      context,
+      posts,
+      tab: tab,
+      currentUsername: currentUsername,
+    );
   }
 
   /// 构建帖子网格
@@ -651,6 +659,7 @@ class _ProfileContent extends ConsumerWidget {
     BuildContext context,
     List<Post> posts, {
     required ProfileTab tab,
+    required String? currentUsername,
   }) {
     final appColors = AppColors.of(context);
 
@@ -690,7 +699,15 @@ class _ProfileContent extends ConsumerWidget {
                         onAuthorTap: () {
                           final targetUser =
                               post.postAuthorUsername ?? username;
-                          if (targetUser == username) return;
+                          if (currentUsername == null ||
+                              currentUsername.trim().isEmpty) {
+                            AppToast.info('暂不支持查看其他用户主页');
+                            return;
+                          }
+                          if (targetUser != currentUsername) {
+                            AppToast.info('暂不支持查看其他用户主页');
+                            return;
+                          }
                           context.push('/user_profile/$targetUser');
                         },
                       );

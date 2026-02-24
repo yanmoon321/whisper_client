@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app_error.dart';
 import '../services/toast/app_toast.dart';
-import '../widgets/error_dialog.dart';
 import '../providers/connection_provider.dart';
 
 /// 全局错误处理器
@@ -11,13 +10,11 @@ class ErrorHandler {
   /// 处理错误并展示给用户
   ///
   /// [error] 原始错误
-  /// [context] BuildContext（用于显示弹窗）
-  /// [onRetry] 重试回调
+  /// [context] BuildContext
   /// [customMessage] 自定义消息（覆盖默认分类消息）
   static void handle(
     dynamic error, {
     BuildContext? context,
-    VoidCallback? onRetry,
     String? customMessage,
   }) {
     // 分类错误
@@ -26,7 +23,6 @@ class ErrorHandler {
     // 如果有自定义消息，创建新的错误对象
     final displayError = customMessage != null
         ? AppError(
-            type: appError.type,
             category: appError.category,
             message: customMessage,
             suggestions: appError.suggestions,
@@ -36,19 +32,8 @@ class ErrorHandler {
           )
         : appError;
 
-    // 根据错误类型选择展示方式
-    if (displayError.type == ErrorType.simple) {
-      // 简单错误：Toast
-      AppToast.error(displayError.message, context: context);
-    } else {
-      // 复杂错误：弹窗
-      if (context != null) {
-        ErrorDialog.show(context, displayError, onRetry: onRetry);
-      } else {
-        // 没有 context 时降级为 Toast
-        AppToast.error(displayError.message);
-      }
-    }
+    // 生产环境统一使用 Toast，避免弹窗打断主流程。
+    AppToast.error(displayError.message, context: context);
 
     // 打印日志
     debugPrint(
@@ -73,7 +58,6 @@ class ErrorHandler {
     Future<T> Function() action, {
     BuildContext? context,
     VoidCallback? onSuccess,
-    VoidCallback? onRetry,
     String? errorMessage,
   }) async {
     try {
@@ -84,7 +68,6 @@ class ErrorHandler {
       handle(
         e,
         context: context,
-        onRetry: onRetry,
         customMessage: errorMessage,
       );
       return null;

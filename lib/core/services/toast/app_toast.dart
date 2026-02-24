@@ -8,11 +8,13 @@ enum ToastType { success, error, warning, info }
 class _ToastConfig {
   final Color backgroundColor;
   final Color textColor;
+  final Color iconColor;
   final IconData icon;
 
   const _ToastConfig({
     required this.backgroundColor,
     required this.textColor,
+    required this.iconColor,
     required this.icon,
   });
 }
@@ -28,26 +30,30 @@ class AppToast {
     switch (type) {
       case ToastType.success:
         return const _ToastConfig(
-          backgroundColor: Color(0xFF4CAF50),
-          textColor: Colors.white,
+          backgroundColor: Colors.white,
+          textColor: Color(0xFF1F2937),
+          iconColor: Color(0xFF16A34A),
           icon: Icons.check_circle_outline,
         );
       case ToastType.error:
         return const _ToastConfig(
-          backgroundColor: Color(0xFFE53935),
-          textColor: Colors.white,
+          backgroundColor: Colors.white,
+          textColor: Color(0xFF1F2937),
+          iconColor: Color(0xFFDC2626),
           icon: Icons.error_outline,
         );
       case ToastType.warning:
         return const _ToastConfig(
-          backgroundColor: Color(0xFFFF9800),
-          textColor: Colors.white,
+          backgroundColor: Colors.white,
+          textColor: Color(0xFF1F2937),
+          iconColor: Color(0xFFD97706),
           icon: Icons.warning_amber_outlined,
         );
       case ToastType.info:
         return const _ToastConfig(
-          backgroundColor: Color(0xFF2196F3),
-          textColor: Colors.white,
+          backgroundColor: Colors.white,
+          textColor: Color(0xFF1F2937),
+          iconColor: Color(0xFF2563EB),
           icon: Icons.info_outline,
         );
     }
@@ -166,7 +172,7 @@ class _ToastWidgetState extends State<_ToastWidget>
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
 
     _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, -0.5),
+      begin: const Offset(0, 0.06),
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
 
@@ -191,50 +197,67 @@ class _ToastWidgetState extends State<_ToastWidget>
   @override
   Widget build(BuildContext context) {
     return Positioned(
-      top: MediaQuery.of(context).padding.top + 50,
-      left: 20,
-      right: 20,
-      child: SlideTransition(
-        position: _slideAnimation,
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: Material(
-            color: Colors.transparent,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: widget.config.backgroundColor,
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    widget.config.icon,
-                    color: widget.config.textColor,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Flexible(
-                    child: Text(
-                      widget.message,
-                      style: TextStyle(
-                        color: widget.config.textColor,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
+      left: 24,
+      right: 24,
+      top: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Center(
+          child: SlideTransition(
+            position: _slideAnimation,
+            child: FadeTransition(
+              opacity: _fadeAnimation,
+              child: Material(
+                color: Colors.transparent,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: widget.config.backgroundColor,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: const Color(0x14000000),
+                        width: 1,
                       ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          widget.config.icon,
+                          color: widget.config.iconColor,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            widget.message,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: widget.config.textColor,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              height: 1.2,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),

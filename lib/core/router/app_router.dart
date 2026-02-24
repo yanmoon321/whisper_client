@@ -12,6 +12,7 @@ import '../../features/usercenter/pages/user_center_page.dart';
 import '../../features/usercenter/pages/all_functions_page.dart';
 import '../../features/usercenter/pages/nas_settings_page.dart';
 import '../../features/files/pages/recycle_bin_page.dart';
+import '../../features/files/pages/file_search_page.dart';
 import '../../features/files/pages/create_storage/create_storage_wizard_page.dart';
 import '../../features/media_picker/pages/photo_picker_page.dart';
 import '../../features/media_picker/pages/video_picker_page.dart';
@@ -38,6 +39,22 @@ final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
 /// 支持：新页面从右滑入 + 旧页面向左滑出 + 边缘滑动返回手势
 Page<T> _buildCupertinoPage<T>({required LocalKey key, required Widget child}) {
   return CupertinoPage<T>(key: key, child: child);
+}
+
+/// 创建搜索页面转场（原地渐入，增强沉浸感）
+Page<T> _buildSearchFadePage<T>({
+  required LocalKey key,
+  required Widget child,
+}) {
+  return CustomTransitionPage<T>(
+    key: key,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 120),
+    reverseTransitionDuration: const Duration(milliseconds: 100),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      return FadeTransition(opacity: animation, child: child);
+    },
+  );
 }
 
 /// 用于通知 GoRouter 重新评估 redirect 的 Listenable
@@ -99,24 +116,38 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/login',
-        pageBuilder: (context, state) => CustomTransitionPage(
+        pageBuilder: (context, state) => _buildCupertinoPage(
           key: state.pageKey,
           child: const IPLoginPage(),
-          transitionDuration: const Duration(milliseconds: 400),
-          reverseTransitionDuration: const Duration(milliseconds: 300),
-          transitionsBuilder: (context, animation, secondaryAnimation, child) {
-            return FadeTransition(opacity: animation, child: child);
-          },
         ),
       ),
       GoRoute(
         path: '/device_find',
-        builder: (context, state) => const DeviceFindPage(),
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const DeviceFindPage(),
+        ),
       ),
-      GoRoute(path: '/main', builder: (context, state) => const MainTabPage()),
+      GoRoute(
+        path: '/main',
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const MainTabPage(),
+        ),
+      ),
       GoRoute(
         path: '/user_center',
-        builder: (context, state) => const UserCenterPage(),
+        pageBuilder: (context, state) => _buildCupertinoPage(
+          key: state.pageKey,
+          child: const UserCenterPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/file_search',
+        pageBuilder: (context, state) => _buildSearchFadePage(
+          key: state.pageKey,
+          child: const FileSearchPage(),
+        ),
       ),
 
       // 文件管理相关
@@ -328,7 +359,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/community_search',
-        pageBuilder: (context, state) => _buildCupertinoPage(
+        pageBuilder: (context, state) => _buildSearchFadePage(
           key: state.pageKey,
           child: const CommunitySearchPage(),
         ),
@@ -363,4 +394,3 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
-

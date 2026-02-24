@@ -512,39 +512,44 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
         _selectedNodeIds.length;
     final isSelectionDisabled = remainingLimit <= 0;
 
-    if (_isGridMode) {
-      return GridView.builder(
-        padding: EdgeInsets.only(
-          bottom: bottomPadding,
-          left: 16.w,
-          right: 16.w,
-        ),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: 12.h,
-          crossAxisSpacing: 12.w,
-          childAspectRatio: 0.85,
-        ),
-        itemCount: nodes.length,
-        itemBuilder: (context, index) {
-          final node = nodes[index];
-          final isSelected = _selectedNodeIds.contains(node.nodeid);
-          final isDisabled = !isSelected && isSelectionDisabled;
-          return _buildGridItem(node, isSelected, appColors, isDisabled);
-        },
-      );
-    } else {
-      return ListView.builder(
-        padding: EdgeInsets.only(bottom: bottomPadding),
-        itemCount: nodes.length,
-        itemBuilder: (context, index) {
-          final node = nodes[index];
-          final isSelected = _selectedNodeIds.contains(node.nodeid);
-          final isDisabled = !isSelected && isSelectionDisabled;
-          return _buildListItem(node, isSelected, appColors, isDisabled);
-        },
-      );
-    }
+    return ScrollConfiguration(
+      behavior: const _NoBounceScrollBehavior(),
+      child: _isGridMode
+          ? GridView.builder(
+              primary: false,
+              physics: const ClampingScrollPhysics(),
+              padding: EdgeInsets.only(
+                bottom: bottomPadding,
+                left: 16.w,
+                right: 16.w,
+              ),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 12.h,
+                crossAxisSpacing: 12.w,
+                childAspectRatio: 0.85,
+              ),
+              itemCount: nodes.length,
+              itemBuilder: (context, index) {
+                final node = nodes[index];
+                final isSelected = _selectedNodeIds.contains(node.nodeid);
+                final isDisabled = !isSelected && isSelectionDisabled;
+                return _buildGridItem(node, isSelected, appColors, isDisabled);
+              },
+            )
+          : ListView.builder(
+              primary: false,
+              physics: const ClampingScrollPhysics(),
+              padding: EdgeInsets.only(bottom: bottomPadding),
+              itemCount: nodes.length,
+              itemBuilder: (context, index) {
+                final node = nodes[index];
+                final isSelected = _selectedNodeIds.contains(node.nodeid);
+                final isDisabled = !isSelected && isSelectionDisabled;
+                return _buildListItem(node, isSelected, appColors, isDisabled);
+              },
+            ),
+    );
   }
 
   /// 构建网格项
@@ -578,7 +583,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
                   width: double.infinity,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    color: normalBgColor,
+                    color: node.isDirectory ? Colors.transparent : normalBgColor,
                     borderRadius: BorderRadius.circular(16.r),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -687,7 +692,7 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
               width: 80.r,
               height: 80.r,
               decoration: BoxDecoration(
-                color: iconBg,
+                color: node.isDirectory ? Colors.transparent : iconBg,
                 borderRadius: BorderRadius.circular(8.r),
               ),
               clipBehavior: Clip.antiAlias,
@@ -861,6 +866,24 @@ class _NasMediaTabState extends ConsumerState<NasMediaTab>
     } else {
       return '${date.year}/${date.month}/${date.day} $time';
     }
+  }
+}
+
+class _NoBounceScrollBehavior extends MaterialScrollBehavior {
+  const _NoBounceScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const ClampingScrollPhysics();
+  }
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return child;
   }
 }
 

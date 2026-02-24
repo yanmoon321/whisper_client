@@ -32,7 +32,6 @@ import '../../../core/providers/connection/connection_state_extension.dart';
 import '../data/repositories/file_repository.dart';
 import '../../../core/services/toast/app_toast.dart';
 import '../../../core/utils/error_handler.dart';
-import '../../files/pages/file_search_page.dart';
 
 // ============================================================================
 // [DEBUG] 传输进度调试 - 测试完成后删除此 import
@@ -60,8 +59,6 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
 
   // === 弹性动画控制器 ===
   late AnimationController _quickActionsController;
-  late AnimationController _searchController;
-  late AnimationController _titleController;
 
   // 当前折叠状态
   bool _isCollapsed = false;
@@ -133,20 +130,6 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
       duration: const Duration(milliseconds: 350),
       value: 1.0, // 初始展开
     );
-
-    // 搜索框动画：400ms，使用弹性曲线
-    _searchController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-      value: 1.0,
-    );
-
-    // 标题动画：300ms
-    _titleController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 300),
-      value: 1.0,
-    );
   }
 
   void _onScroll() {
@@ -167,8 +150,6 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
       _isCollapsed = true;
       _scrollDelta = 0.0; // 重置累计滑动距离
       _quickActionsController.animateTo(0.0, duration: duration, curve: curve);
-      _searchController.animateTo(0.0, duration: duration, curve: curve);
-      _titleController.animateTo(0.0, duration: duration, curve: curve);
     } else if (_isCollapsed) {
       // 已折叠状态下
       if (isScrollingDown) {
@@ -184,8 +165,6 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
           duration: duration,
           curve: curve,
         );
-        _searchController.animateTo(1.0, duration: duration, curve: curve);
-        _titleController.animateTo(1.0, duration: duration, curve: curve);
       }
     }
   }
@@ -196,8 +175,6 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _quickActionsController.dispose();
-    _searchController.dispose();
-    _titleController.dispose();
     super.dispose();
   }
 
@@ -462,344 +439,403 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
         children: [
           Scaffold(
             resizeToAvoidBottomInset: false,
-            body: NestedScrollView(
-              controller: _scrollController,
-              headerSliverBuilder: (context, innerBoxIsScrolled) {
-                // 计算各元素的尺寸
-                final statusBarHeight = MediaQuery.of(context).viewPadding.top;
-                final screenWidth = MediaQuery.of(context).size.width;
-
-                // 搜索框展开时的参数（使用 .h 保持与原设计一致）
-                final expandedSearchHeight = 96.h;
-                final expandedSearchHPadding = 30.w;
-
-                // 搜索框折叠时的参数（在 AppBar 中）
-                final collapsedSearchHeight = 72.h; // 增大高度
-                final collapsedSearchLeft = 30.w;
-                // 折叠后搜索框右边距离 actions 按钮的空间（增大间距）
-                final actionsWidth = 190.w;
-
-                // 展开高度：标题(60) + 间距(20) + 搜索框(96) + 间距(30) + 快捷应用(100) + 底部间距(20)
-                final expandedHeight = 326.h;
-
-                return [
-                  SliverAppBar(
-                    floating: false, // 禁用浮动，避免自动弹回导致与动画不同步
-                    snap: false, // 禁用 snap
-                    pinned: true, // AppBar 固定不滑走
-                    expandedHeight: expandedHeight,
-                    collapsedHeight: kToolbarHeight,
-                    toolbarHeight: kToolbarHeight,
-                    backgroundColor: appColors?.scaffoldBackground,
-                    surfaceTintColor: Colors.transparent,
-                    elevation: 0,
-                    shadowColor: Colors.transparent,
-                    forceMaterialTransparency: true,
-                    automaticallyImplyLeading: false,
-                    titleSpacing: 0,
-                    title: const SizedBox.shrink(),
-                    // 使用 AnimatedBuilder 监听动画控制器，实现弹性效果
-                    flexibleSpace: AnimatedBuilder(
-                      animation: Listenable.merge([
-                        _quickActionsController,
-                        _searchController,
-                        _titleController,
-                      ]),
-                      builder: (context, child) {
-                        // 从动画控制器获取值（带弹性曲线）
-                        final quickActionsT = _quickActionsController.value;
-                        final searchT = _searchController.value;
-                        final titleT = _titleController.value;
-
-                        // === 搜索框位移动画计算 ===
-                        // 展开时搜索框的位置
-                        final expandedSearchTop =
-                            statusBarHeight + 12.h + 60.h + 50.h;
-                        final expandedSearchLeft = expandedSearchHPadding;
-                        final expandedSearchWidth =
-                            screenWidth - expandedSearchHPadding * 2;
-
-                        // 折叠时搜索框的位置（垂直居中于 AppBar）
-                        final collapsedSearchTop =
-                            statusBarHeight +
-                            (kToolbarHeight - collapsedSearchHeight) / 2;
-                        final collapsedSearchWidth =
-                            screenWidth - collapsedSearchLeft - actionsWidth;
-
-                        // 插值计算当前位置和尺寸
-                        final searchTop =
-                            collapsedSearchTop +
-                            (expandedSearchTop - collapsedSearchTop) * searchT;
-                        final searchLeft =
-                            collapsedSearchLeft +
-                            (expandedSearchLeft - collapsedSearchLeft) *
-                                searchT;
-                        final searchWidth =
-                            collapsedSearchWidth +
-                            (expandedSearchWidth - collapsedSearchWidth) *
-                                searchT;
-                        final searchHeight =
-                            collapsedSearchHeight +
-                            (expandedSearchHeight - collapsedSearchHeight) *
-                                searchT;
-                        final searchRadius = searchHeight / 2;
-
-                        // === 标题动画 ===
-                        final titleOpacity = titleT;
-                        final titleScale = 0.95 + 0.05 * titleT;
-                        final titleOffset = (1 - titleT) * 8.h;
-
-                        // === 快捷应用动画 ===
-                        final quickActionsOpacity = quickActionsT;
-                        final quickActionsScale = 0.95 + 0.05 * quickActionsT;
-
-                        return Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            // 页面背景
-                            Positioned.fill(
-                              child: Container(
-                                color: appColors?.scaffoldBackground,
-                              ),
-                            ),
-                            // "文件"标题（渐隐 + 微妙上移 + 缩放）
-                            Positioned(
-                              top: statusBarHeight + 12.h - titleOffset,
-                              left: 30.w,
-                              child: Opacity(
-                                opacity: titleOpacity,
-                                child: Transform.scale(
-                                  scale: titleScale,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    '文件',
-                                    style: TextStyle(
-                                      fontSize: 48.sp,
-                                      fontWeight: FontWeight.w700,
-                                      color: appColors?.defaultTextColor,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // 搜索框+快捷应用+工具栏 统一容器
-                            // 整体跟随动画移动，避免元素分离
-                            Positioned(
-                              top: searchTop,
-                              left: 0,
-                              right: 0,
-                              child: Container(
-                                // 统一背景色，确保元素不会分离
-                                color: appColors?.scaffoldBackground,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // 搜索框 - 使用精确的左边距和宽度
-                                    Padding(
-                                      padding: EdgeInsets.only(
-                                        left: searchLeft,
-                                      ),
-                                      child: GestureDetector(
-                                        onTap: () => Navigator.push(
-                                          context,
-                                          FileSearchPage.route(),
-                                        ),
-                                        child: Container(
-                                          width: searchWidth,
-                                          height: searchHeight,
-                                          decoration: BoxDecoration(
-                                            color:
-                                                appColors?.searchBoxBackground,
-                                            borderRadius: BorderRadius.circular(
-                                              searchRadius,
-                                            ),
-                                            border: Border.all(
-                                              color:
-                                                  appColors?.searchBoxBorder ??
-                                                  const Color(0xFF2A2E31),
-                                              width: 1,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              SizedBox(
-                                                width:
-                                                    28.w *
-                                                    (0.9 + searchT * 0.1),
-                                              ),
-                                              SvgPicture.asset(
-                                                'assets/icons/search_icon.svg',
-                                                width:
-                                                    44.r *
-                                                    (0.9 + searchT * 0.1),
-                                                height:
-                                                    44.r *
-                                                    (0.9 + searchT * 0.1),
-                                                colorFilter: ColorFilter.mode(
-                                                  appColors?.searchIconColor ??
-                                                      const Color(0xFF2A2E31),
-                                                  BlendMode.srcIn,
-                                                ),
-                                              ),
-                                              SizedBox(
-                                                width:
-                                                    24.w *
-                                                    (0.9 + searchT * 0.1),
-                                              ),
-                                              Text(
-                                                '搜索文件',
-                                                style: TextStyle(
-                                                  fontSize:
-                                                      32.sp *
-                                                      (0.9 + searchT * 0.1),
-                                                  color: appColors?.hintText,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    // 快捷应用（带渐隐效果）
-                                    ClipRect(
-                                      child: Align(
-                                        alignment: Alignment.topCenter,
-                                        heightFactor: quickActionsT,
-                                        child: Opacity(
-                                          opacity: quickActionsOpacity,
-                                          child: Padding(
-                                            padding: EdgeInsets.only(
-                                              top: 30.h,
-                                              left: 30.w,
-                                              right: 30.w,
-                                            ),
-                                            child: Transform.scale(
-                                              scale: quickActionsScale,
-                                              alignment: Alignment.topCenter,
-                                              child: const QuickActionsBar(),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    // 工具栏占位（实际工具栏在外层 Stack，这里只占位保持布局）
-                                    SizedBox(height: 60.h),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
+            body: ScrollConfiguration(
+              behavior: const _NoStretchNoBounceScrollBehavior(),
+              child: RefreshIndicator(
+                onRefresh: _refreshDirTree,
+                triggerMode: RefreshIndicatorTriggerMode.anywhere,
+                edgeOffset: 0,
+                displacement: 1,
+                child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const ClampingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    actions: [
-                      AppBarActions(
-                        items: [
-                          AppBarActionItem(
-                            svgAsset: "assets/icons/add_circle_icon.svg",
-                            onTap: _showAddMenu,
-                          ),
-                          AppBarActionItem(
-                            svgAsset: "assets/icons/transmission_icon.svg",
-                            onTap: () {
-                              context.push('/transmission');
-                            },
-                          ),
-                        ],
+                    slivers: [
+                      Builder(
+                        builder: (context) {
+                          // 计算各元素的尺寸
+                          final statusBarHeight = MediaQuery.of(
+                            context,
+                          ).viewPadding.top;
+                          final screenWidth = MediaQuery.of(context).size.width;
+
+                          // 搜索框固定在 AppBar：展开/折叠高度统一
+                          final expandedSearchHeight = 72.h;
+                          final expandedSearchHPadding = 30.w;
+
+                          // 搜索框折叠时的参数（在 AppBar 中）
+                          final collapsedSearchHeight = 72.h; // 增大高度
+                          // 预留左侧“文件”标题区域，避免被搜索框覆盖
+                          final collapsedSearchLeft = 220.w;
+                          // 折叠后搜索框右边距离 actions 按钮的空间（增大间距）
+                          final actionsWidth = 190.w;
+
+                          // 展开高度：标题(60) + 间距(20) + 搜索框(72) + 间距(30) + 快捷应用(100) + 底部间距(20)
+                          final expandedHeight = 302.h;
+                          // 折叠后仍需容纳：搜索框 + 工具栏（否则会出现“可见但不可点击/点穿”）
+                          final collapsedHeight = 176.h;
+
+                          return SliverAppBar(
+                            floating: false, // 禁用浮动，避免自动弹回导致与动画不同步
+                            snap: false, // 禁用 snap
+                            pinned: true, // AppBar 固定不滑走
+                            expandedHeight: expandedHeight,
+                            collapsedHeight: collapsedHeight,
+                            toolbarHeight: kToolbarHeight,
+                            backgroundColor: appColors?.scaffoldBackground,
+                            surfaceTintColor: Colors.transparent,
+                            elevation: 0,
+                            shadowColor: Colors.transparent,
+                            forceMaterialTransparency: true,
+                            automaticallyImplyLeading: false,
+                            titleSpacing: 0,
+                            title: const SizedBox.shrink(),
+                            // 头部区域拦截垂直拖动，避免在工具栏/快捷应用上滑动时触发主列表滚动
+                            flexibleSpace: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragStart: (_) {},
+                              onVerticalDragUpdate: (_) {},
+                              onVerticalDragEnd: (_) {},
+                              child: AnimatedBuilder(
+                                animation: _quickActionsController,
+                                builder: (context, child) {
+                                // 从动画控制器获取值（带弹性曲线）
+                                final quickActionsT =
+                                    _quickActionsController.value;
+                                // 搜索框固定在 AppBar 区域，不参与展开/收起位移动画
+                                const searchT = 0.0;
+
+                                // === 搜索框位移动画计算 ===
+                                // 展开时搜索框的位置
+                                final expandedSearchTop =
+                                    statusBarHeight + 12.h + 60.h + 50.h;
+                                final expandedSearchLeft =
+                                    expandedSearchHPadding;
+                                final expandedSearchWidth =
+                                    screenWidth - expandedSearchHPadding * 2;
+
+                                // 折叠时搜索框的位置（垂直居中于 AppBar）
+                                final collapsedSearchTop =
+                                    statusBarHeight +
+                                    (kToolbarHeight - collapsedSearchHeight) /
+                                        2;
+                                final collapsedSearchWidth =
+                                    screenWidth -
+                                    collapsedSearchLeft -
+                                    actionsWidth;
+
+                                // 插值计算当前位置和尺寸
+                                final searchTop =
+                                    collapsedSearchTop +
+                                    (expandedSearchTop - collapsedSearchTop) *
+                                        searchT;
+                                final searchLeft =
+                                    collapsedSearchLeft +
+                                    (expandedSearchLeft - collapsedSearchLeft) *
+                                        searchT;
+                                final searchWidth =
+                                    collapsedSearchWidth +
+                                    (expandedSearchWidth -
+                                            collapsedSearchWidth) *
+                                        searchT;
+                                final searchHeight =
+                                    collapsedSearchHeight +
+                                    (expandedSearchHeight -
+                                            collapsedSearchHeight) *
+                                        searchT;
+                                final searchRadius = searchHeight / 2;
+
+                                // === 标题固定显示 ===
+                                // 搜索框重构后，页面标题“文件”始终显示
+                                const titleOpacity = 1.0;
+                                const titleScale = 1.0;
+                                const titleOffset = 0.0;
+
+                                // === 快捷应用动画 ===
+                                final quickActionsOpacity = quickActionsT;
+                                final quickActionsScale =
+                                    0.95 + 0.05 * quickActionsT;
+
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    // 页面背景
+                                    Positioned.fill(
+                                      child: Container(
+                                        color: appColors?.scaffoldBackground,
+                                      ),
+                                    ),
+                                    // 兜底命中层：拦截头部空白区域点击，避免穿透到后面的文件项
+                                    Positioned.fill(
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () {},
+                                      ),
+                                    ),
+                                    // 搜索框+快捷应用+工具栏 统一容器
+                                    // 整体跟随动画移动，避免元素分离
+                                    Positioned(
+                                      top: searchTop,
+                                      left: 0,
+                                      right: 0,
+                                      child: Container(
+                                        // 覆盖背景，避免滚动内容从该区域“穿透”
+                                        color: appColors?.scaffoldBackground,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            // 搜索框 - 使用精确的左边距和宽度
+                                            Padding(
+                                              padding: EdgeInsets.only(
+                                                left: searchLeft,
+                                              ),
+                                              child: GestureDetector(
+                                                onTap: () => context.push(
+                                                  '/file_search',
+                                                ),
+                                                child: Hero(
+                                                  tag: 'file_search_box',
+                                                  child: Material(
+                                                    type: MaterialType
+                                                        .transparency,
+                                                    child: Container(
+                                                      width: searchWidth,
+                                                      height: searchHeight,
+                                                      decoration: BoxDecoration(
+                                                        color: appColors
+                                                            ?.searchBoxBackground,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              searchRadius,
+                                                            ),
+                                                        border: Border.all(
+                                                          color:
+                                                              appColors
+                                                                  ?.searchBoxBorder ??
+                                                              const Color(
+                                                                0xFF2A2E31,
+                                                              ),
+                                                          width: 1,
+                                                        ),
+                                                      ),
+                                                      child: Row(
+                                                        children: [
+                                                          SizedBox(
+                                                            width:
+                                                                28.w *
+                                                                (0.9 +
+                                                                    searchT *
+                                                                        0.1),
+                                                          ),
+                                                          SvgPicture.asset(
+                                                            'assets/icons/search_icon.svg',
+                                                            width:
+                                                                44.r *
+                                                                (0.9 +
+                                                                    searchT *
+                                                                        0.1),
+                                                            height:
+                                                                44.r *
+                                                                (0.9 +
+                                                                    searchT *
+                                                                        0.1),
+                                                            colorFilter: ColorFilter.mode(
+                                                              appColors
+                                                                      ?.searchIconColor ??
+                                                                  const Color(
+                                                                    0xFF2A2E31,
+                                                                  ),
+                                                              BlendMode.srcIn,
+                                                            ),
+                                                          ),
+                                                          SizedBox(
+                                                            width:
+                                                                24.w *
+                                                                (0.9 +
+                                                                    searchT *
+                                                                        0.1),
+                                                          ),
+                                                          Text(
+                                                            '搜索文件',
+                                                            style: TextStyle(
+                                                              fontSize:
+                                                                  32.sp *
+                                                                  (0.9 +
+                                                                      searchT *
+                                                                          0.1),
+                                                              color: appColors
+                                                                  ?.hintText,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            // 快捷应用（带渐隐效果）
+                                            ClipRect(
+                                              child: Align(
+                                                alignment: Alignment.topCenter,
+                                                heightFactor: quickActionsT,
+                                                child: Opacity(
+                                                  opacity: quickActionsOpacity,
+                                                  child: Padding(
+                                                    padding: EdgeInsets.only(
+                                                      top: 30.h,
+                                                      left: 30.w,
+                                                      right: 30.w,
+                                                    ),
+                                                    child: Transform.scale(
+                                                      scale: quickActionsScale,
+                                                      alignment:
+                                                          Alignment.topCenter,
+                                                      child:
+                                                          const QuickActionsBar(),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            // 工具栏（与搜索、快捷应用同一背景层）
+                                            Padding(
+                                              padding: EdgeInsets.only(
+                                                top: 18.h,
+                                                left: 30.w,
+                                                right: 30.w,
+                                              ),
+                                              child: FileControlBar(
+                                                isGridMode: isGridMode,
+                                                onModeChange: (mode) {
+                                                  ref
+                                                      .read(fileBrowserProvider.notifier)
+                                                      .setViewMode(mode);
+                                                },
+                                                isSelectionMode: isSelectionMode,
+                                                canSelect: nodes.isNotEmpty,
+                                                onSelectTap: () {
+                                                  if (isSelectionMode) {
+                                                    _exitSelectionMode();
+                                                    return;
+                                                  }
+                                                  if (nodes.isNotEmpty) {
+                                                    _enterSelectionMode(null);
+                                                  }
+                                                },
+                                                sortConfig: sortConfig,
+                                                onSortChanged: (config) {
+                                                  ref
+                                                      .read(fileBrowserProvider.notifier)
+                                                      .setSortConfig(config);
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    // "文件"标题（固定显示，置于搜索容器上层）
+                                    Positioned(
+                                      top: statusBarHeight + 24.h - titleOffset,
+                                      left: 30.w,
+                                      child: Opacity(
+                                        opacity: titleOpacity,
+                                        child: Transform.scale(
+                                          scale: titleScale,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            '文件',
+                                            style: TextStyle(
+                                              fontSize: 48.sp,
+                                              fontWeight: FontWeight.w700,
+                                              color:
+                                                  appColors?.defaultTextColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                                },
+                              ),
+                            ),
+                            actions: [
+                              AppBarActions(
+                                items: [
+                                  AppBarActionItem(
+                                    svgAsset:
+                                        "assets/icons/add_circle_icon.svg",
+                                    onTap: _showAddMenu,
+                                  ),
+                                  AppBarActionItem(
+                                    svgAsset:
+                                        "assets/icons/transmission_icon.svg",
+                                    onTap: () {
+                                      context.push('/transmission');
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      SliverPadding(
+                        padding: EdgeInsets.only(
+                          left: 30.w,
+                          right: 30.w,
+                          top: 20.h,
+                        ),
+                        sliver: isLoading
+                            ? const SliverFillRemaining(
+                                hasScrollBody: false,
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              )
+                            : nodes.isEmpty
+                            ? const SliverToBoxAdapter(child: _EmptyState())
+                            : SliverToBoxAdapter(
+                                child: isGridMode
+                                    ? FileGrid(
+                                        files: nodes,
+                                        onOpen: _openNode,
+                                        isSelectionMode: isSelectionMode,
+                                        selectedIds: selectedIds,
+                                        onSelectionChanged:
+                                            _toggleNodeSelection,
+                                        onSelectionModeExit: _exitSelectionMode,
+                                        onLongPress: _handleLongPress,
+                                        onMoreTap: _showFileMoreMenu,
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                      )
+                                    : FileList(
+                                        files: nodes,
+                                        onOpen: _openNode,
+                                        isSelectionMode: isSelectionMode,
+                                        selectedIds: selectedIds,
+                                        onSelectionChanged:
+                                            _toggleNodeSelection,
+                                        onSelectionModeExit: _exitSelectionMode,
+                                        onLongPress: _handleLongPress,
+                                        onMoreTap: _showFileMoreMenu,
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                      ),
+                              ),
                       ),
                     ],
                   ),
-                  // 工具栏已移到外层 Stack，这里不再需要 SliverPersistentHeader
-                ];
-              },
-              body: Padding(
-                padding: EdgeInsets.only(
-                  left: 30.w,
-                  right: 30.w,
-                  top: 120.h, // 为工具栏留出空间
-                ),
-                child: isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
-                        onRefresh: _refreshDirTree,
-                        child: nodes.isEmpty
-                            ? ListView(children: const [_EmptyState()])
-                            : (isGridMode
-                                  ? FileGrid(
-                                      files: nodes,
-                                      onOpen: _openNode,
-                                      isSelectionMode: isSelectionMode,
-                                      selectedIds: selectedIds,
-                                      onSelectionChanged: _toggleNodeSelection,
-                                      onSelectionModeExit: _exitSelectionMode,
-                                      onLongPress: _handleLongPress,
-                                      onMoreTap: _showFileMoreMenu,
-                                    )
-                                  : FileList(
-                                      files: nodes,
-                                      onOpen: _openNode,
-                                      isSelectionMode: isSelectionMode,
-                                      selectedIds: selectedIds,
-                                      onSelectionChanged: _toggleNodeSelection,
-                                      onSelectionModeExit: _exitSelectionMode,
-                                      onLongPress: _handleLongPress,
-                                      onMoreTap: _showFileMoreMenu,
-                                    )),
-                      ),
               ),
             ),
-          ),
-          // 工具栏（在外层 Stack，由动画控制器控制位置，确保点击事件正常）
-          AnimatedBuilder(
-            animation: _quickActionsController,
-            builder: (context, child) {
-              // 工具栏位置计算
-              // 展开时：搜索框顶部 + 搜索框高度 + 间距 + 快捷应用高度 + 间距
-              final expandedToolbarTop =
-                  topPadding + 12.h + 60.h + 40.h + 96.h + 30.h + 100.h + 38.h;
-              // 折叠时：状态栏 + AppBar 高度 + 搜索框高度 + 间距
-              final collapsedToolbarTop =
-                  topPadding + (kToolbarHeight - 72.h) / 2 + 72.h + 38.h;
-              // 使用动画值插值
-              final toolbarTop =
-                  collapsedToolbarTop +
-                  (expandedToolbarTop - collapsedToolbarTop) *
-                      _quickActionsController.value;
-
-              return Positioned(
-                top: toolbarTop,
-                left: 0,
-                right: 0,
-                child: Container(
-                  color: appColors?.scaffoldBackground,
-                  padding: EdgeInsets.symmetric(horizontal: 30.w),
-                  child: FileControlBar(
-                    isGridMode: isGridMode,
-                    onModeChange: (mode) {
-                      ref.read(fileBrowserProvider.notifier).setViewMode(mode);
-                    },
-                    isSelectionMode: isSelectionMode,
-                    canSelect: nodes.isNotEmpty,
-                    onSelectTap: () {
-                      if (isSelectionMode) {
-                        _exitSelectionMode();
-                        return;
-                      }
-                      if (nodes.isNotEmpty) {
-                        _enterSelectionMode(null);
-                      }
-                    },
-                    sortConfig: sortConfig,
-                    onSortChanged: (config) {
-                      ref
-                          .read(fileBrowserProvider.notifier)
-                          .setSortConfig(config);
-                    },
-                  ),
-                ),
-              );
-            },
           ),
           SelectionTopBar(
             isSelectionMode: isSelectionMode,
@@ -1142,31 +1178,16 @@ class _FileManagementPageState extends ConsumerState<FileManagementPage>
   }
 }
 
-/// 固定工具栏的 SliverPersistentHeaderDelegate
-class _FileControlBarDelegate extends SliverPersistentHeaderDelegate {
-  final Widget child;
-  final double height;
-
-  _FileControlBarDelegate({required this.child, required this.height});
+class _NoStretchNoBounceScrollBehavior extends MaterialScrollBehavior {
+  const _NoStretchNoBounceScrollBehavior();
 
   @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(
+  Widget buildOverscrollIndicator(
     BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
+    Widget child,
+    ScrollableDetails details,
   ) {
     return child;
-  }
-
-  @override
-  bool shouldRebuild(covariant _FileControlBarDelegate oldDelegate) {
-    return child != oldDelegate.child || height != oldDelegate.height;
   }
 }
 

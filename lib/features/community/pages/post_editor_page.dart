@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/providers/auth_provider.dart';
 import '../../files/data/repositories/file_repository.dart';
 import '../models/post.dart' show PostVisibility;
 import '../models/post_attachment.dart';
@@ -35,6 +36,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _contentController = TextEditingController();
   final FocusNode _contentFocusNode = FocusNode();
+  late final ProviderSubscription<String> _contentSyncSubscription;
 
   @override
   void initState() {
@@ -45,10 +47,24 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
       ref.read(postEditorProvider.notifier).loadSuggestedTags();
     });
     _contentController.addListener(_onContentChanged);
+    _contentSyncSubscription = ref.listenManual(
+      postEditorProvider.select((s) => s.content),
+      (previous, next) {
+        if (_contentController.text != next) {
+          _contentController.value = _contentController.value.copyWith(
+            text: next,
+            selection: TextSelection.collapsed(
+              offset: ref.read(postEditorProvider).cursorPosition,
+            ),
+          );
+        }
+      },
+    );
   }
 
   @override
   void dispose() {
+    _contentSyncSubscription.close();
     _titleController.dispose();
     _contentController.removeListener(_onContentChanged);
     _contentController.dispose();
@@ -58,6 +74,7 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
 
   Future<void> _loadDraft() async {
     final loaded = await ref.read(postEditorProvider.notifier).loadDraft();
+    if (!mounted) return;
     if (loaded) {
       final state = ref.read(postEditorProvider);
       _titleController.text = state.title;
@@ -75,19 +92,6 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
   @override
   Widget build(BuildContext context) {
     final appColors = AppColors.of(context);
-
-    // 监听 Provider content 变化并同步到 Controller (用于插入话题等外部操作)
-    ref.listen(postEditorProvider.select((s) => s.content), (previous, next) {
-      if (_contentController.text != next) {
-        // 使用 value setter 避免 listener 循环触发
-        _contentController.value = _contentController.value.copyWith(
-          text: next,
-          selection: TextSelection.collapsed(
-            offset: ref.read(postEditorProvider).cursorPosition,
-          ),
-        );
-      }
-    });
 
     return PopScope(
       canPop: false,
@@ -311,13 +315,14 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
   /// 打开媒体查看器
   void _openMediaViewer(int index, List<PostAttachment> carouselItems) {
     final state = ref.read(postEditorProvider);
+    final postUsername = ref.read(authProvider).username ?? '';
 
     EditorMediaViewer.show(
       context,
       mediaItems: carouselItems,
       initialIndex: index,
       coverIndex: state.coverIndex,
-      postUsername: '', // TODO: 从状态获取
+      postUsername: postUsername,
       storageUuid: null,
       onSetCover: (viewerIndex) {
         final state = ref.read(postEditorProvider);
@@ -773,18 +778,18 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
       return;
     }
 
-    final result = await showDialog<String>(
+    final result = await showDialog<_CloseAction>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('保存草稿？'),
         content: const Text('您有未保存的更改，是否保存为草稿？'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, 'discard'),
+            onPressed: () => Navigator.pop(context, _CloseAction.discard),
             child: const Text('丢弃'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, 'save'),
+            onPressed: () => Navigator.pop(context, _CloseAction.save),
             child: const Text('保存'),
           ),
         ],
@@ -793,9 +798,9 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
 
     if (!mounted) return;
 
-    if (result == 'save') {
+    if (result == _CloseAction.save) {
       await ref.read(postEditorProvider.notifier).saveDraft();
-    } else if (result == 'discard') {
+    } else if (result == _CloseAction.discard) {
       await ref.read(postEditorProvider.notifier).discardDraft();
     }
 
@@ -909,6 +914,8 @@ class _PostEditorPageState extends ConsumerState<PostEditorPage> {
     });
   }
 }
+
+enum _CloseAction { save, discard }
 
 /// 积分设置底部弹窗
 class _PointsBottomSheet extends StatefulWidget {

@@ -125,12 +125,12 @@ class FrostedFolderIcon extends StatelessWidget {
 
 class AppFolderIcon extends StatelessWidget {
   final double size;
-  final String bodyAsset;
+  final String? bodyAsset;
 
   const AppFolderIcon({
     super.key,
     required this.size,
-    this.bodyAsset = 'assets/icons/backdrop_folder_icon.png',
+    this.bodyAsset,
   });
 
   @override
@@ -262,12 +262,13 @@ class _FrostedBodyPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(path);
 
-    // 半透明白色渐变叠加 - 降低透明度让背后的颜色能透过来
+    // 毛玻璃主体渐变色（基于 #DBE1E9）
     final basePaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0x20FFFFFF), Color(0x60FFFFFF)],
+        // 0%: 10% 透明度，100%: 100% 透明度
+        colors: [Color(0x1ADBE1E9), Color(0xFFDBE1E9)],
       ).createShader(rect);
     canvas.drawRect(rect, basePaint);
 

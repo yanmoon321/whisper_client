@@ -16,6 +16,9 @@ class FileGrid extends StatelessWidget {
   final VoidCallback? onSelectionModeExit;
   final ValueChanged<FileNode>? onLongPress;
   final ValueChanged<FileNode>? onMoreTap;
+  final bool shrinkWrap;
+  final ScrollPhysics? physics;
+  final EdgeInsetsGeometry? padding;
 
   const FileGrid({
     super.key,
@@ -27,6 +30,9 @@ class FileGrid extends StatelessWidget {
     this.onSelectionModeExit,
     this.onLongPress,
     this.onMoreTap,
+    this.shrinkWrap = false,
+    this.physics,
+    this.padding,
   });
 
   @override
@@ -39,12 +45,14 @@ class FileGrid extends StatelessWidget {
       crossAxisSpacing: 12.w,
       childAspectRatio: 0.85,
     );
-    final padding = EdgeInsets.only(bottom: bottomPadding);
+    final resolvedPadding = padding ?? EdgeInsets.only(bottom: bottomPadding);
 
     return GridView.builder(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      physics: physics ?? const ClampingScrollPhysics(),
+      shrinkWrap: shrinkWrap,
       cacheExtent: 250,
-      padding: padding,
+      padding: resolvedPadding,
       gridDelegate: gridDelegate,
       addRepaintBoundaries: true,
       itemCount: files.length,
@@ -117,11 +125,13 @@ class _FileGridItem extends StatelessWidget {
                 Container(
                   width: double.infinity,
                   height: double.infinity,
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
-                    // 文件夹不需要背景色（毛玻璃效果自带背景）
-                    color: item.isDirectory
-                        ? (isSelected ? selectedBgColor : Colors.transparent)
-                        : (isSelected ? selectedBgColor : normalBgColor),
+                    color: isSelected
+                        ? selectedBgColor
+                        : (item.isDirectory
+                              ? Colors.transparent
+                              : normalBgColor),
                     borderRadius: BorderRadius.circular(32.r),
                   ),
                   child: Center(

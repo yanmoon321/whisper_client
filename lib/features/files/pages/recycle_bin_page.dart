@@ -455,6 +455,7 @@ class _RecycleBinPageState extends ConsumerState<RecycleBinPage> {
       return _buildEmptyState(appColors);
     }
     return ListView.builder(
+      physics: const ClampingScrollPhysics(),
       padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
       itemCount: items.length,
       itemBuilder: (context, index) {

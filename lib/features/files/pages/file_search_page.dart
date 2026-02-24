@@ -27,22 +27,6 @@ enum FileCategory {
 class FileSearchPage extends ConsumerStatefulWidget {
   const FileSearchPage({super.key});
 
-  static Route<void> route() {
-    return PageRouteBuilder(
-      opaque: true,
-      pageBuilder: (context, animation, secondaryAnimation) =>
-          const FileSearchPage(),
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        return FadeTransition(
-          opacity: CurvedAnimation(parent: animation, curve: Curves.ease),
-          child: child,
-        );
-      },
-      transitionDuration: const Duration(milliseconds: 80),
-      reverseTransitionDuration: const Duration(milliseconds: 80),
-    );
-  }
-
   @override
   ConsumerState<FileSearchPage> createState() => _FileSearchPageState();
 }
@@ -56,15 +40,23 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
   List<FileNode> _allResults = [];
   List<FileNode> _filteredResults = [];
   bool _isSearching = false;
+  bool _focusRequested = false;
 
   @override
   void initState() {
     super.initState();
     _searchCtrl.addListener(_onSearchChanged);
     _ensureDirTreeLoaded();
+    // 转场/hero 结束后再请求焦点，避免键盘弹出后被路由动画抢焦点导致立即收起
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNode.requestFocus();
+      Future.delayed(const Duration(milliseconds: 220), _requestSearchFocus);
     });
+  }
+
+  void _requestSearchFocus() {
+    if (!mounted || _focusRequested) return;
+    _focusRequested = true;
+    _focusNode.requestFocus();
   }
 
   Future<void> _ensureDirTreeLoaded() async {
@@ -233,10 +225,8 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildTopBar(appColors),
-            SizedBox(height: 24.h),
-            _buildSearchBox(appColors),
-            SizedBox(height: 24.h),
+            _buildSearchHeader(appColors),
+            SizedBox(height: 16.h),
             _buildCategoryTabs(appColors),
             SizedBox(height: 24.h),
             _buildResultCount(appColors),
@@ -247,86 +237,95 @@ class _FileSearchPageState extends ConsumerState<FileSearchPage> {
     );
   }
 
-  Widget _buildTopBar(AppColors? appColors) {
+  Widget _buildSearchHeader(AppColors? appColors) {
     return Padding(
-      padding: EdgeInsets.only(left: 30.w, top: 24.h, bottom: 8.h),
-      child: GestureDetector(
-        onTap: () => Navigator.pop(context),
-        child: Padding(
-          padding: EdgeInsets.all(8.r),
-          child: Icon(
-            Icons.arrow_back_ios_new,
-            size: 46.r,
-            color: appColors?.iconColor ?? Colors.black87,
+      padding: EdgeInsets.only(left: 20.w, right: 30.w, top: 16.h),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: () => Navigator.pop(context),
+            child: Padding(
+              padding: EdgeInsets.all(8.r),
+              child: Icon(
+                Icons.arrow_back_ios_new,
+                size: 46.r,
+                color: appColors?.iconColor ?? Colors.black87,
+              ),
+            ),
           ),
-        ),
+          SizedBox(width: 8.w),
+          Expanded(child: _buildSearchBox(appColors)),
+        ],
       ),
     );
   }
 
   Widget _buildSearchBox(AppColors? appColors) {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 30.w),
-      child: Container(
-        height: 96.h,
-        decoration: BoxDecoration(
-          color: appColors?.searchBoxBackground ?? Colors.white,
-          borderRadius: BorderRadius.circular(48.r),
-          border: Border.all(
-            color: appColors?.searchBoxBorder ?? const Color(0xFF2A2E31),
-            width: 1,
+    return Hero(
+      tag: 'file_search_box',
+      child: Material(
+        type: MaterialType.transparency,
+        child: Container(
+          height: 72.h,
+          decoration: BoxDecoration(
+            color: appColors?.searchBoxBackground ?? Colors.white,
+            borderRadius: BorderRadius.circular(36.r),
+            border: Border.all(
+              color: appColors?.searchBoxBorder ?? const Color(0xFF2A2E31),
+              width: 1,
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            SizedBox(width: 28.w),
-            SvgPicture.asset(
-              'assets/icons/search_icon.svg',
-              width: 44.r,
-              height: 44.r,
-              colorFilter: ColorFilter.mode(
-                appColors?.searchIconColor ?? const Color(0xFF2A2E31),
-                BlendMode.srcIn,
-              ),
-            ),
-            SizedBox(width: 24.w),
-            Expanded(
-              child: TextField(
-                controller: _searchCtrl,
-                focusNode: _focusNode,
-                style: TextStyle(
-                  fontSize: 32.sp,
-                  color: appColors?.defaultTextColor,
+          child: Row(
+            children: [
+              SizedBox(width: 28.w),
+              SvgPicture.asset(
+                'assets/icons/search_icon.svg',
+                width: 44.r,
+                height: 44.r,
+                colorFilter: ColorFilter.mode(
+                  appColors?.searchIconColor ?? const Color(0xFF2A2E31),
+                  BlendMode.srcIn,
                 ),
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: '搜索文件',
-                  hintStyle: TextStyle(
+              ),
+              SizedBox(width: 24.w),
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  focusNode: _focusNode,
+                  style: TextStyle(
                     fontSize: 32.sp,
-                    color: appColors?.hintText ?? const Color(0xFFBBBBBB),
+                    color: appColors?.defaultTextColor,
                   ),
-                  border: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.zero,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: '搜索文件',
+                    hintStyle: TextStyle(
+                      fontSize: 32.sp,
+                      color: appColors?.hintText ?? const Color(0xFFBBBBBB),
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
                 ),
               ),
-            ),
-            if (_searchText.isNotEmpty)
-              GestureDetector(
-                onTap: _clearSearch,
-                child: Container(
-                  width: 40.r,
-                  height: 40.r,
-                  margin: EdgeInsets.only(right: 24.w),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFD8D8D8),
-                    shape: BoxShape.circle,
+              if (_searchText.isNotEmpty)
+                GestureDetector(
+                  onTap: _clearSearch,
+                  child: Container(
+                    width: 40.r,
+                    height: 40.r,
+                    margin: EdgeInsets.only(right: 24.w),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD8D8D8),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.close, size: 24.r, color: Colors.white),
                   ),
-                  child: Icon(Icons.close, size: 24.r, color: Colors.white),
                 ),
-              ),
-            if (_searchText.isEmpty) SizedBox(width: 24.w),
-          ],
+              if (_searchText.isEmpty) SizedBox(width: 24.w),
+            ],
+          ),
         ),
       ),
     );

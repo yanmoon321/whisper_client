@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../pages/file_search_page.dart';
 
 /// 假搜索框 - 点击后跳转到搜索页面
 class FileSearchBar extends StatelessWidget {
@@ -13,7 +13,7 @@ class FileSearchBar extends StatelessWidget {
     final appColors = AppColors.of(context);
 
     return GestureDetector(
-      onTap: () => Navigator.push(context, FileSearchPage.route()),
+      onTap: () => context.push('/file_search'),
       child: Container(
         height: 96.h,
         decoration: BoxDecoration(
